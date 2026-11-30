@@ -135,9 +135,11 @@ architecture rtl of hid_parser is
 	function sel(c : boolean; ka, kb : natural) return natural is begin if c then return ka; else return kb; end if; end function;
 
 	-- one scancode: the same cases as the old case statement (kt 0 = Profi XT, 1 = Spectrum)
+	-- profi and sh are variables set in the body: as constants initialised from the parameters, XST evaluated them
+	-- once for all the calls of km_init (the Spectrum table got the Profi entries: F9 / F10 gave I / J)
 	function km_entry(kt, shi, sc : natural) return km_word is
-		constant profi : boolean := kt = 0;
-		constant sh : boolean := shi = 1;
+		variable profi : boolean;
+		variable sh : boolean;
 		variable shl : std_logic;
 		constant none : km_word := (others => '0');
 		type nat_arr is array(natural range <>) of natural;
@@ -149,6 +151,8 @@ architecture rtl of hid_parser is
 		constant FK : nat_arr(0 to 9) := (ZX_K_A, ZX_K_B, ZX_K_C, ZX_K_D, ZX_K_E, ZX_K_F, ZX_K_G,
 			ZX_K_H, ZX_K_I, ZX_K_J);
 	begin
+		profi := kt = 0;
+		sh := shi = 1;
 		if sh then shl := '1'; else shl := '0'; end if;
 		-- letters, digits, numpad digits
 		if sc >= 16#04# and sc <= 16#1d# then return k1(LK(sc - 16#04#)); end if;

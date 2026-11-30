@@ -152,7 +152,7 @@ signal lvl : std_logic_vector(2 downto 0);
 signal mcu_busy, mcu_hold : std_logic;
 signal zero128 : std_logic_vector(127 downto 0) := (others => '0');
 signal sw_regs : std_logic_vector(9*8-1 downto 0);
-signal kbd : std_logic_vector(55 downto 0);
+signal kbd, kbd_f : std_logic_vector(55 downto 0);
 signal btns : std_logic_vector(5 downto 0);
 signal ms_x8, ms_y8, ms_z8, ms_b8 : std_logic_vector(7 downto 0);
 signal ms_wr : std_logic;
@@ -511,6 +511,14 @@ end process;
 divmmc_en <= kb_divmmc_en;
 
 -- ------------------------------------------------------------------------------------------------- keyboard, mouse
+-- F1..F12 (USB #3A..#45) never reach the Spectrum keyboard: F9 / F10 / F11 / F12 are OSD keys (they came out as
+-- I / J, the Profi entries of the key map)
+G_KF: for i in 1 to 6 generate
+	kbd_f(i*8+7 downto i*8) <= x"00" when kbd(i*8+7 downto i*8) >= x"3A" and kbd(i*8+7 downto i*8) <= x"45"
+										 else kbd(i*8+7 downto i*8);
+end generate;
+kbd_f(7 downto 0) <= kbd(7 downto 0);
+
 U6: entity work.hid_parser
 generic map(
 	NUM_KEYS 		=> 4,
@@ -520,12 +528,12 @@ port map (
 	CLK 				=> clk_bus_i,
 	RESET 			=> areset_i,
 	KB_STATUS 		=> kbd(7 downto 0),
-	KB_DAT0 			=> kbd(15 downto 8),
-	KB_DAT1 			=> kbd(23 downto 16),
-	KB_DAT2 			=> kbd(31 downto 24),
-	KB_DAT3 			=> kbd(39 downto 32),
-	KB_DAT4 			=> kbd(47 downto 40),
-	KB_DAT5 			=> kbd(55 downto 48),
+	KB_DAT0 			=> kbd_f(15 downto 8),
+	KB_DAT1 			=> kbd_f(23 downto 16),
+	KB_DAT2 			=> kbd_f(31 downto 24),
+	KB_DAT3 			=> kbd_f(39 downto 32),
+	KB_DAT4 			=> kbd_f(47 downto 40),
+	KB_DAT5 			=> kbd_f(55 downto 48),
 	JOY_TYPE_L 		=> "000",
 	JOY_TYPE_R 		=> "000",
 	JOY_L 			=> (others => '0'),
