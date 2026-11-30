@@ -1,0 +1,24 @@
+{
+    "id": "pentagon128",
+    "name": "Pentagon 128",
+    "build": "26112907",
+    "visible": true,
+    "type": "osd",
+    "order": 43,
+    "eeprom_bank": 255,
+    "roms": [
+    {"filename": "roms/128_std.rom", "address": 1048576},
+    {"filename": "roms/basic48_128_std.rom", "address": 1064960},
+    {"filename": "roms/esxdos090.bin", "address": 1310720}
+    ],
+    "boards": {
+        "minig": {"bitstream": "karabas_minig.bin", "link": 2}
+    },
+    "osd": [
+    {"type": "S", "index": 0, "name": "PSG Mix", "options": ["AY ABC", "AY ACB", "AY Mono", "YM ABC", "YM ACB", "YM Mono"], "default": 0, "hotkey": "Menu+F7"},
+    {"type": "S", "index": 1, "name": "DivMMC", "options": ["Off", "On"], "default": 1, "hotkey": "Menu+D"},
+    {"type": "N", "index": 2, "name": "Pause", "options": ["Off", "On"], "default": 0, "hotkey": "Menu+P"},
+    {"type": "T", "index": 3, "name": "NMI", "hotkey": "F11"},
+    {"type": "T", "index": 4, "name": "Reset", "hotkey": "F12"}
+    ]
+}
