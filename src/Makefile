@@ -1,11 +1,11 @@
-# Pentagon 128 core, Karabas Go Mini rev.G only (for now): the ISE 14.7 command line flow of the Profi core.
+# Pentagon 128 timeshift core, Karabas Go Mini rev.G only (for now): the ISE 14.7 command line flow of the Profi core.
 #
-#   make                 synthesis, implementation, bitstream, pentagon128.kg (= make minig)
+#   make                 synthesis, implementation, bitstream, p128ts.kg (= make minig)
 #   make minig-xst       one step: minig-xst (.ngc), minig-impl (.bin), minig-core (.kg)
 #   make minig-report    LUTs, slices, block RAMs and the timing result of the last build
 #   make clean           the intermediate files (not the .bin / .kg files)
 #
-# Inputs: karabas_minig.prj (the sources; the shared modules as "../../modules/rtl/..."), .xst, .ucf, .ut.
+# Inputs: karabas_minig.prj (the sources; the shared modules as "../modules/rtl/..."), .xst, .ucf, .ut.
 # MAP and PAR run under tools/limited.sh (35 min each, 15 min of a silent log: the build rule of the cores).
 
 PART = xc6slx25-ftg256-2
@@ -34,7 +34,7 @@ XIL = source $(ISE_SETTINGS) > /dev/null;
 XIL_BITGEN = $(XIL)
 endif
 
-KG = pentagon128.kg
+KG = p128ts.kg
 JSON = core.json
 PYTHON ?= python3
 # make_core.py: a symlink to karabas-go-tools; without symlinks (git on Windows) a text file with its target
@@ -46,7 +46,7 @@ MAP_T_minig ?= 4          # the table varies by build near full slices: run tool
 MAP_minig = -logic_opt off -ol high -xe n -t $(MAP_T_minig) -xt 0 -register_duplication off -r 4 -global_opt off -mt 2 -detail -ir off -pr b -lc off -power off
 PAR_minig = -ol high -xe n -mt 4
 
-INCLUDES = $(wildcard ../../modules/rtl/mcu/*.vh)
+INCLUDES = $(wildcard ../modules/rtl/mcu/*.vh)
 
 .PHONY: all clean $(BOARDS) $(BOARDS:=-xst) $(BOARDS:=-impl) $(BOARDS:=-core) $(BOARDS:=-report)
 

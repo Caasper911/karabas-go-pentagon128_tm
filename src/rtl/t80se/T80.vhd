@@ -121,10 +121,14 @@ entity T80 is
 		Stop       : out std_logic;
 		R800_mode  : in  std_logic := '0';
 		out0       : in  std_logic := '0';  -- 0 => OUT(C),0, 1 => OUT(C),255
-		REG        : out std_logic_vector(211 downto 0); -- IFF2, IFF1, IM, IY, HL', DE', BC', IX, HL, DE, BC, PC, SP, R, I, F', A', F, A
+		REG        : out std_logic_vector(228 downto 0); -- WZ, HALT, IFF2, IFF1, IM, IY, HL', DE', BC', IX, HL, DE, BC, PC, SP, R, I, F', A', F, A
 
 		DIRSet     : in  std_logic := '0';
-		DIR        : in  std_logic_vector(211 downto 0) := (others => '0') -- IFF2, IFF1, IM, IY, HL', DE', BC', IX, HL, DE, BC, PC, SP, R, I, F', A', F, A
+		DIR        : in  std_logic_vector(228 downto 0) := (others => '0'); -- WZ, HALT, IFF2, IFF1, IM, IY, HL', DE', BC', IX, HL, DE, BC, PC, SP, R, I, F', A', F, A
+		-- timeshift: '1' between instructions (M1 T1 of a fetch that is no interrupt / NMI acknowledge, not after a
+		-- prefix or EI); the CPU may be frozen here (CEN low) and its state read on REG. A restore: RESET_n low, then
+		-- DIRSet for a clock (CEN low): the next fetch is from the PC of DIR, one T state later (T0 after a reset).
+		BOUND      : out std_logic
 	);
 end T80;
 
@@ -268,8 +272,8 @@ architecture rtl of T80 is
 
 begin
 
-	REG <= IntE_FF2 & IntE_FF1 & IStatus & DOR & std_logic_vector(PC) & std_logic_vector(SP) & std_logic_vector(R) & I & Fp & Ap & F & ACC when Alternate = '0'
-			 else IntE_FF2 & IntE_FF1 & IStatus & DOR(127 downto 112) & DOR(47 downto 0) & DOR(63 downto 48) & DOR(111 downto 64) &
+	REG <= WZ & Halt_FF & IntE_FF2 & IntE_FF1 & IStatus & DOR & std_logic_vector(PC) & std_logic_vector(SP) & std_logic_vector(R) & I & Fp & Ap & F & ACC when Alternate = '0'
+			 else WZ & Halt_FF & IntE_FF2 & IntE_FF1 & IStatus & DOR(127 downto 112) & DOR(47 downto 0) & DOR(63 downto 48) & DOR(111 downto 64) &
 						std_logic_vector(PC) & std_logic_vector(SP) & std_logic_vector(R) & I & Fp & Ap & F & ACC;
 
 	mcode : T80_MCode
@@ -443,6 +447,8 @@ begin
 				PC  <= unsigned(DIR(79 downto 64));
 				A <= DIR(79 downto 64);
 				IStatus <= DIR(209 downto 208);
+				WZ <= DIR(228 downto 213);
+				Alternate <= '0';   -- DIR has the register file in the order of REG (the main set first)
 
 			elsif ClkEn = '1' then
 				ALU_Op_r <= "0000";
@@ -1241,6 +1247,7 @@ begin
 			if DIRSet = '1' then
 				IntE_FF2 <= DIR(211);
 				IntE_FF1 <= DIR(210);
+				Halt_FF <= DIR(212);
 			else
 				if NMI_n = '0' and OldNMI_n = '1' then
 					NMI_s <= '1';
@@ -1343,4 +1350,11 @@ begin
 	end process;
 
 	Auto_Wait <= '1' when IntCycle = '1' and MCycle = "001" else '0';
+
+	-- the boundary: T1 of a fetch, nothing of the previous instruction left for the T1 edge (the write-back of an
+	-- ALU result or a read byte, the flags of BIT / LDI / CPI / INI, an I/O wait), no prefix, not right after EI, no
+	-- interrupt or NMI acknowledge. Then the state on REG is all the state: a reset + DIR start is the same CPU.
+	BOUND <= '1' when MCycle = "001" and TState = 1 and IntCycle = '0' and NMICycle = '0' and Prefix = "00" and
+				SetEI = '0' and BusAck = '0' and Save_ALU_r = '0' and ALU_Op_r /= "1001" and Read_To_Reg_r(4) = '0' and
+				I_BT = '0' and I_BC = '0' and I_BTR = '0' and IORQ_i = '0' else '0';
 end;

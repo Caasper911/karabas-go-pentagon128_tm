@@ -1,26 +1,20 @@
 -------------------------------------------------------------------------------------------------------------------
--- Pentagon 128 for Karabas Go Mini rev.G: the machine
+-- Pentagon 128 with timeshift for Karabas Go Mini rev.G: the machine
 --
--- Made from profi.vhd of the Profi core (karabas-go-core-profi, d085458): the same T80, keyboard, mouse, DivMMC,
--- MCU link v2 and video timing; the Profi parts (DS80, CP/M, TR-DOS, ROM banks) and all the other peripherals
--- are out. Memory: SRAM only (rtl/memory/memory.vhd), the video reads its screen from the SRAM in its own slots.
+-- Made from pentagon128.vhd of karabas-go-core-zx3d (itself from profi.vhd of the Profi core): the same T80,
+-- keyboard, mouse, DivMMC, MCU link v2 and video timing; zx3d, the 16 colour screen and the 512 KB are out.
+-- Memory: SRAM only (rtl/memory/memory.vhd), the video reads its screen from the SRAM in its own slots.
+-- Timeshift (rtl/timeshift): snapshots of the machine in the SDRAM, taken every period (OSD), F9 / F10 step back /
+-- forward through them (ts_engine.v).
 --
 -- CPU T80 at 3.5 MHz, no contention (Pentagon), INT of the Pentagon frame (71680 T)
--- 512 KB of RAM (Pentagon 512): 32 pages of 16 KB
--- #7FFD  A15 = 0, A1 = 0: bits 2..0 RAM at #C000, bit 3 screen (page 5 / 7), bit 4 ROM, bit 5 lock,
---        bits 6, 7: page bits 3, 4
--- #EFF7  low byte #F7, A12 = 0, A13 = 1, write only: D0 = the 16 colour screen (Pentagon 16c, as in the
---        Pentagon-4096: pages 4 + 5, or 6 + 7 with #7FFD D3); the other bits are ignored
+-- 128 KB of RAM: 8 pages of 16 KB
+-- #7FFD  A15 = 0, A1 = 0: bits 2..0 RAM at #C000, bit 3 screen (page 5 / 7), bit 4 ROM, bit 5 lock
 -- #xxFE  A0 = 0: write border, MIC, beeper; read keyboard, EAR
 -- #FFFD / #BFFD  one AY / YM (ym2149): A15 = 1, A1 = 0, A14 = register select
 -- #FADF / #FBDF / #FFDF  Kempston mouse (buttons + wheel, X, Y)
 -- #xxFF  read: the attribute byte of the video (in the paper area), else #FF
 -- DivMMC (OSD): #E3 control, #E7 SD card CS, #EB SPI data; automap, NMI (F11) with esxDOS 0.9.0
--- zx3d (src/module-zx3d), variants A and B (its model store in the SDRAM of the board, zx3d_sdram):
---   #7B data (the command stream / read-back), #5B control / status; its /WAIT holds the
---   CPU while its FIFO is full. FLIP waits for the INT of the video (flip_en); after a FLIP zx3d_blit copies the
---   new frame into the bitmap of the visible screen page in free SRAM clocks (no INIR needed); a 16 colour frame
---   (FORMAT 1) into pages 4 + 5 / 6 + 7 as the 16c screen.
 --
 -- Author of the source cores: Andy Karpov, Oleh Starychenko, Oleh Chastukhin, Alexander Sharihin, Doctor Max
 -------------------------------------------------------------------------------------------------------------------
@@ -35,7 +29,9 @@ use unisim.vcomponents.all;
 
 entity pentagon128 is
 generic(
-	SIM : integer := 0  -- 1: no MCU (simulation): no wait for the MCU init, no loader (the ROMs are in the SRAM model), DivMMC off
+	SIM : integer := 0;  -- 1: no MCU (simulation): no wait for the MCU init, no loader (the ROMs are in the SRAM model), DivMMC off
+	TS_WINDOW : integer := 8192;  -- automatic snapshots: frozen before this frame position (T states from the INT)
+	TS_SIM_PERIOD : integer := 0  -- simulation: the snapshot period in frames (0: the OSD item)
 );
 port (
 	CLK_50MHZ : in  std_logic;
@@ -49,7 +45,7 @@ port (
 	MWR_N : out  std_logic_vector(1 downto 0);
 	MRD_N : out  std_logic_vector(1 downto 0);
 
-	-- SDRAM: the model store of zx3d variant B (zx3d_sdram; the top makes the tristate and SDR_CLK)
+	-- SDRAM: the snapshots of the timeshift (ts_sdram; the top makes the tristate and SDR_CLK)
 	SDR_A : out std_logic_vector(12 downto 0);
 	SDR_BA : out std_logic_vector(1 downto 0);
 	SDR_DQ_I : in std_logic_vector(15 downto 0);
@@ -101,7 +97,14 @@ port (
 	OSD_PW : out std_logic_vector(5 downto 0);
 	OSD_PH : out std_logic_vector(4 downto 0);
 	OSD_PLACE : out std_logic_vector(1 downto 0);
-	OSD_ZOOM : out std_logic
+	OSD_ZOOM : out std_logic;
+
+	-- simulation: Timeshift On, the keys F9 / F10 (the OSD items), the state of the timeshift and of the CPU
+	SIM_TS : in std_logic := '0';
+	SIM_BACK : in std_logic := '0';
+	SIM_FWD : in std_logic := '0';
+	TS_DBG : out std_logic_vector(43 downto 0);
+	TS_REG : out std_logic_vector(228 downto 0)
 );
 end pentagon128;
 
@@ -124,8 +127,7 @@ signal hia, loa : std_logic_vector(7 downto 0);
 signal port_xxfe_reg : std_logic_vector(7 downto 0) := (others => '0');
 signal port_7ffd_reg : std_logic_vector(7 downto 0) := (others => '0');
 signal port_e3_reg : std_logic_vector(7 downto 0) := (others => '0');
-signal port_eff7_reg : std_logic_vector(7 downto 0) := (others => '0');
-signal ram_bank : std_logic_vector(4 downto 0);   -- the page at #C000: 7FFD D7 D6 D2 D1 D0
+signal ram_bank : std_logic_vector(2 downto 0);   -- the page at #C000: 7FFD D2 D1 D0
 signal areset_n : std_logic;
 signal cs_xxfe, cs_7ffd : std_logic;
 
@@ -135,7 +137,7 @@ signal ram_oe_n : std_logic;
 
 -- video
 signal vid_a_bus : std_logic_vector(13 downto 0);
-signal vid_rd, vid_alt : std_logic;
+signal vid_rd : std_logic;
 signal vid_do_bus : std_logic_vector(7 downto 0);
 signal vid_int_n : std_logic;
 signal vid_int_ack : std_logic := '0';
@@ -149,7 +151,7 @@ signal lvl : std_logic_vector(2 downto 0);
 -- MCU
 signal mcu_busy, mcu_hold : std_logic;
 signal zero128 : std_logic_vector(127 downto 0) := (others => '0');
-signal sw_regs : std_logic_vector(5*8-1 downto 0);
+signal sw_regs : std_logic_vector(9*8-1 downto 0);
 signal kbd : std_logic_vector(55 downto 0);
 signal btns : std_logic_vector(5 downto 0);
 signal ms_x8, ms_y8, ms_z8, ms_b8 : std_logic_vector(7 downto 0);
@@ -187,19 +189,33 @@ signal zc_spi_start, zc_wr_en, zc_rd_en, zc_busy, zc_sclk, zc_mosi : std_logic;
 signal zc_cs_n : std_logic := '1';
 signal zc_do_bus : std_logic_vector(7 downto 0);
 
--- zx3d
-signal z3_do, z3_fb_data : std_logic_vector(7 downto 0);
-signal z3_oe, z3_wait, z3_front, z3_busy, z3_flip_en : std_logic;
-signal z3_fb_addr : std_logic_vector(12 downto 0);
-signal z3_fb_lane : std_logic_vector(1 downto 0);
-signal z3_c16, z3_fb_in : std_logic;
-signal blit_req, blit_page7, blit_alt, blit_ack, blit_busy : std_logic;
-signal blit_a : std_logic_vector(13 downto 0);
-signal blit_d : std_logic_vector(7 downto 0);
-signal bus_iorq, bus_rd, bus_wr : std_logic;
-signal st_req, st_we, st_ack, sdr_ready : std_logic;
-signal st_addr : std_logic_vector(23 downto 0);
-signal st_wdata, st_rdata : std_logic_vector(15 downto 0);
+-- timeshift
+signal cpu_cen, cpu_bound : std_logic;
+signal cpu_reg, ts_dir : std_logic_vector(228 downto 0);
+signal ts_freeze, ts_cpu_rst, ts_dirset : std_logic;
+signal ts_on, ts_back, ts_fwd : std_logic;
+signal ts_period : std_logic_vector(2 downto 0);
+signal ts_ld_ports, ts_ld_sd_cs_n : std_logic;
+signal ts_ld_7ffd, ts_ld_fe, ts_ld_e3 : std_logic_vector(7 downto 0);
+signal ts_ay_own, ts_ay_bdir, ts_ay_bc : std_logic;
+signal ts_ay_di : std_logic_vector(7 downto 0);
+signal ay_regs : std_logic_vector(127 downto 0);
+signal ay_addr : std_logic_vector(7 downto 0);
+signal div_mapped, divmmc_rst : std_logic;
+signal dma_req, dma_we, dma_ack : std_logic;
+signal dma_a : std_logic_vector(16 downto 0);
+signal dma_d, dma_q : std_logic_vector(7 downto 0);
+signal sd_ready, sd_idle, sd_req, sd_we, sd_start, sd_wr_next, sd_rd_valid : std_logic;
+signal sd_addr : std_logic_vector(23 downto 0);
+signal sd_wdata, sd_rdata : std_logic_vector(15 downto 0);
+signal ay_bdir_m, ay_bc_m : std_logic;
+signal ay_di_m : std_logic_vector(7 downto 0);
+signal ts_busy, ts_test_show, sd_cal_ok : std_logic;
+signal sd_cal_pass : std_logic_vector(7 downto 0);
+signal ts_test_res : std_logic_vector(1 downto 0);
+signal border : std_logic_vector(2 downto 0);
+signal ts_dbg_st : std_logic_vector(3 downto 0);
+signal ts_dbg_pos, ts_dbg_count : std_logic_vector(7 downto 0);
 
 begin
 
@@ -220,11 +236,14 @@ RGB_CLK <= clk_rgb_i;
 ARESET <= areset_i;
 
 -- ------------------------------------------------------------------------------------------------- CPU
+-- CEN: held low while the timeshift engine has the CPU (frozen at an instruction boundary, or being restored)
+cpu_cen <= ena_cpu and not ts_freeze;
+
 U2: entity work.T80s
 port map (
 	RESET_n			=> cpu_reset_n,
 	CLK				=> clk_bus_i,
-	CEN				=> ena_cpu,
+	CEN				=> cpu_cen,
 	WAIT_n			=> cpu_wait_n,
 	INT_n				=> cpu_int_n,
 	NMI_n				=> cpu_nmi_n,
@@ -240,7 +259,11 @@ port map (
 	OUT0				=> '1',
 	A					=> cpu_a_bus,
 	DI					=> cpu_di_bus,
-	DO					=> cpu_do_bus
+	DO					=> cpu_do_bus,
+	REG				=> cpu_reg,
+	DIRSet			=> ts_dirset,
+	DIR				=> ts_dir,
+	BOUND				=> cpu_bound
 );
 
 hia <= cpu_a_bus(15 downto 8);
@@ -253,7 +276,7 @@ reset <= areset_i or kb_reset or mcu_hold or loader_act or divmmc_reset;
 process (clk_bus_i)
 begin
 	if rising_edge(clk_bus_i) then
-		cpu_reset_n <= not reset;
+		cpu_reset_n <= not (reset or ts_cpu_rst);
 	end if;
 end process;
 
@@ -276,17 +299,19 @@ cpu_nmi_n <= mapcond when (kb_nmi = '1' or btns(1) = '1') and divmmc_en = '1' el
 				 '0' when divmmc_en = '0' and (kb_nmi = '1' or btns(1) = '1') and cpu_m1_n = '0' and cpu_mreq_n = '0' and hia(7 downto 6) /= "00" else
 				 '1';
 
-cpu_wait_n <= '0' when zc_busy = '1' or kb_pause = '1' or z3_wait = '1' else '1';
+-- the pause: the timeshift engine freezes the CPU at an instruction boundary (snapshots can be taken and restored
+-- in the pause)
+cpu_wait_n <= '0' when zc_busy = '1' else '1';
 
 -- ------------------------------------------------------------------------------------------------- memory
 -- signals, not expressions, in the port maps: ISim took an expression there as a constant (HDLCompiler:946)
-ram_bank <= port_7ffd_reg(7 downto 6) & port_7ffd_reg(2 downto 0);
+ram_bank <= port_7ffd_reg(2 downto 0);
 areset_n <= not areset_i;
 
 U3: entity work.memory
 port map (
 	CLK_BUS 			=> clk_bus_i,
-	ENA_CPU 			=> ena_cpu,
+	ENA_CPU 			=> cpu_cen,
 	A 					=> cpu_a_bus,
 	D 					=> cpu_do_bus,
 	N_MREQ 			=> cpu_mreq_n,
@@ -307,17 +332,16 @@ port map (
 	VA 				=> vid_a_bus,
 	VID_PAGE 		=> port_7ffd_reg(3),
 	VID_RD 			=> vid_rd,
-	VID_ALT 			=> vid_alt,
 	VID_DO 			=> vid_do_bus,
 	DIVMMC_EN		=> divmmc_en,
 	AUTOMAP			=> automap,
 	REG_E3			=> port_e3_reg,
-	BLIT_REQ			=> blit_req,
-	BLIT_PAGE7		=> blit_page7,
-	BLIT_ALT			=> blit_alt,
-	BLIT_A			=> blit_a,
-	BLIT_D			=> blit_d,
-	BLIT_ACK			=> blit_ack
+	DMA_REQ			=> dma_req,
+	DMA_WE			=> dma_we,
+	DMA_A				=> dma_a,
+	DMA_D				=> dma_d,
+	DMA_Q				=> dma_q,
+	DMA_ACK			=> dma_ack
 );
 
 -- ------------------------------------------------------------------------------------------------- video
@@ -325,8 +349,8 @@ U4: entity work.pentagon_video
 port map (
 	CLK 				=> clk_rgb_i,
 	VMODE				=> "0000",   -- Pentagon, 50 Hz
-	M16				=> port_eff7_reg(0),
-	BORDER 			=> port_xxfe_reg(2 downto 0),
+	M16				=> '0',
+	BORDER 			=> border,
 	INTA 				=> cpu_inta_n,
 	INT 				=> vid_int_n,
 	pFF_CS			=> vid_pff_cs,
@@ -334,7 +358,7 @@ port map (
 	DI 				=> vid_do_bus,
 	A 					=> vid_a_bus,
 	VID_RD 			=> vid_rd,
-	VID_ALT			=> vid_alt,
+	VID_ALT			=> open,
 	RGB 				=> vid_rgb3,
 	I 					=> vid_i,
 	HSYNC 			=> RGB_HS,
@@ -344,6 +368,16 @@ port map (
 	LOCK 				=> RGB_FRAME,
 	COUNT_BLOCK 	=> open
 );
+
+-- the border shows the result of the timeshift self-test (F10 in a live machine) for ~2 s: green = the SDRAM gave
+-- back what was written, red = the RAM differs, magenta = the header (CPU, ports) differs, yellow = both; white =
+-- no read capture phase of the SDRAM calibration read the pattern right (ts_sdram)
+border <= port_xxfe_reg(2 downto 0) when ts_test_show = '0' else
+			 "111" when sd_cal_ok = '0' else
+			 "100" when ts_test_res = "00" else
+			 "010" when ts_test_res = "01" else
+			 "011" when ts_test_res = "10" else
+			 "110";
 
 -- the palette of Profi's video.vhd: a colour bit is level 4 of 7, 6 with BRIGHT
 vid_r <= vid_rgb3(2);
@@ -357,7 +391,7 @@ VMODE <= "0000";
 U5: entity work.kg_mcu2
 generic map(
 	CAPS => x"0000",
-	SW_N => 5,
+	SW_N => 9,
 	CS_FILTER => 3,
 	ENABLE_OSD => 1,
 	ENABLE_IMG => 0,
@@ -447,7 +481,8 @@ begin
 	end if;
 end process;
 
--- OSD items (core.json): 0 PSG Mix, 1 DivMMC, 2 Pause, 3 NMI, 4 Reset
+-- OSD items (core.json): 0 PSG Mix, 1 DivMMC, 2 Pause, 3 NMI, 4 Reset, 5 Timeshift, 6 Period, 7 Back (F9),
+-- 8 Forward (F10)
 kb_psg_type <= '1' when sw_regs(2 downto 0) >= "011" else '0';
 with sw_regs(2 downto 0) select kb_psg_mix <=
 	"00" when "000" | "011", -- ABC
@@ -457,6 +492,10 @@ kb_divmmc_en <= sw_regs(1*8) when SIM = 0 else '0';   -- simulation: no SD card,
 kb_pause <= sw_regs(2*8) when SIM = 0 else '0';
 kb_nmi <= sw_regs(3*8) when SIM = 0 else '0';
 kb_reset <= sw_regs(4*8) when SIM = 0 else '0';
+ts_on <= sw_regs(5*8) when SIM = 0 else SIM_TS;
+ts_period <= sw_regs(6*8+2 downto 6*8) when SIM = 0 else "000";
+ts_back <= sw_regs(7*8) when SIM = 0 else SIM_BACK;
+ts_fwd <= sw_regs(8*8) when SIM = 0 else SIM_FWD;
 
 -- a reset when DivMMC is switched in the OSD
 process (clk_bus_i)
@@ -521,7 +560,7 @@ port map(
 cs_xxfe <= '1' when cpu_iorq_n = '0' and cpu_m1_n = '1' and loa(0) = '0' else '0';
 cs_7ffd <= '1' when cpu_iorq_n = '0' and cpu_m1_n = '1' and hia(7) = '0' and loa(1) = '0' else '0';
 
--- #FE: taken at the end of the write strobe (strobe_reg, as in Profi)
+-- #FE: taken at the end of the write strobe (strobe_reg, as in Profi); loaded by a restore
 U8: entity work.strobe_reg
 generic map(
 	W					=> 8
@@ -531,6 +570,8 @@ port map(
 	STROBE_N			=> cpu_wr_n,
 	EN					=> cs_xxfe,
 	D					=> cpu_do_bus,
+	LOAD				=> ts_ld_ports,
+	LD_D				=> ts_ld_fe,
 	Q					=> port_xxfe_reg
 );
 
@@ -539,13 +580,13 @@ begin
 	if reset = '1' then
 		port_7ffd_reg <= (others => '0');
 		port_e3_reg <= (others => '0');
-		port_eff7_reg <= (others => '0');
 	elsif rising_edge(clk_bus_i) then
+		if ts_ld_ports = '1' then
+			port_7ffd_reg <= ts_ld_7ffd;
+			port_e3_reg <= ts_ld_e3;
+		end if;
 		if cs_7ffd = '1' and cpu_wr_n = '0' and port_7ffd_reg(5) = '0' then
 			port_7ffd_reg <= cpu_do_bus;
-		end if;
-		if cpu_iorq_n = '0' and cpu_m1_n = '1' and cpu_wr_n = '0' and loa = x"F7" and hia(5 downto 4) = "10" then
-			port_eff7_reg <= cpu_do_bus;
 		end if;
 		if cpu_iorq_n = '0' and cpu_m1_n = '1' and cpu_wr_n = '0' and loa = x"E3" and divmmc_en = '1' then
 			port_e3_reg <= cpu_do_bus(7) & (port_e3_reg(6) or cpu_do_bus(6)) & cpu_do_bus(5 downto 0);
@@ -559,14 +600,19 @@ TAPE_OUT <= port_xxfe_reg(3);
 ay_bdir <= '1' when cpu_m1_n = '1' and cpu_iorq_n = '0' and cpu_wr_n = '0' and hia(7) = '1' and loa(1) = '0' else '0';
 ay_bc   <= '1' when cpu_m1_n = '1' and cpu_iorq_n = '0' and hia(7 downto 6) = "11" and loa(1) = '0' else '0';
 
+-- a restore writes the AY registers over the same bus (ts_ay_own)
+ay_bdir_m <= ts_ay_bdir when ts_ay_own = '1' else ay_bdir;
+ay_bc_m <= ts_ay_bc when ts_ay_own = '1' else ay_bc;
+ay_di_m <= ts_ay_di when ts_ay_own = '1' else cpu_do_bus;
+
 U9: entity work.ym2149
 port map (
 	CLK				=> clk_bus_i,
 	CE					=> ena_div8,   -- 3.5 MHz, SEL = 1: divided by 2 (1.75 MHz AY)
 	RESET				=> reset,
-	BDIR				=> ay_bdir,
-	BC					=> ay_bc,
-	DI					=> cpu_do_bus,
+	BDIR				=> ay_bdir_m,
+	BC					=> ay_bc_m,
+	DI					=> ay_di_m,
 	DO					=> ay_do,
 	CHANNEL_A		=> ay_a,
 	CHANNEL_B		=> ay_b,
@@ -577,7 +623,9 @@ port map (
 	IOA_in			=> x"FF",
 	IOA_out			=> open,
 	IOB_in			=> x"FF",
-	IOB_out			=> open
+	IOB_out			=> open,
+	REGS				=> ay_regs,
+	ADDR_O			=> ay_addr
 );
 
 -- the mix: ABC (L = A + B/2, R = C + B/2), ACB, mono (all three on both); the beeper (#FE bit 4)
@@ -617,6 +665,8 @@ begin
 	if rising_edge(clk_bus_i) then
 		if loader_act = '1' or reset = '1' then
 			zc_cs_n <= '1';
+		elsif ts_ld_ports = '1' then
+			zc_cs_n <= ts_ld_sd_cs_n;
 		elsif loa = x"E7" and divmmc_en = '1' and cpu_iorq_n = '0' and cpu_m1_n = '1' and cpu_wr_n = '0' then
 			zc_cs_n <= cpu_do_bus(0);
 		end if;
@@ -641,10 +691,13 @@ SD_CS_N <= zc_cs_n;
 SD_CLK <= zc_sclk when zc_cs_n = '0' else '1';
 SD_DI <= zc_mosi when zc_cs_n = '0' else '1';
 
+-- a restore clears the automap state (snapshots are taken only with nothing of DivMMC paged in)
+divmmc_rst <= reset or ts_ld_ports;
+
 U11: entity work.divmmc_map
 port map(
 	CLK				=> clk_bus_i,
-	RESET				=> reset,
+	RESET				=> divmmc_rst,
 	DIVMMC_EN		=> divmmc_en,
 	A					=> cpu_a_bus,
 	M1_N				=> cpu_m1_n,
@@ -653,56 +706,91 @@ port map(
 	AUTOMAP			=> automap
 );
 
--- ------------------------------------------------------------------------------------------------- zx3d
-bus_iorq <= not cpu_iorq_n and cpu_m1_n;
-bus_rd <= not cpu_rd_n;
-bus_wr <= not cpu_wr_n;
-z3_flip_en <= not vid_int_n;
+-- ------------------------------------------------------------------------------------------------- timeshift
+div_mapped <= automap or mapcond or port_e3_reg(7);
 
-U12: entity work.zx3d
+U12: entity work.ts_engine
 generic map (
-	STORE_EXT		=> 1,              -- the model store in the SDRAM
-	C16				=> 1               -- the 16 colour frames (FORMAT 1)
+	WINDOW			=> TS_WINDOW,
+	SIM_PERIOD		=> TS_SIM_PERIOD
 )
 port map (
 	clk				=> clk_bus_i,
-	rst				=> reset,
-	bus_iorq			=> bus_iorq,
-	bus_rd			=> bus_rd,
-	bus_wr			=> bus_wr,
-	bus_a				=> loa,
-	bus_di			=> cpu_do_bus,
-	bus_do			=> z3_do,
-	bus_oe			=> z3_oe,
-	bus_wait			=> z3_wait,
-	fb_addr			=> z3_fb_addr,
-	fb_lane			=> z3_fb_lane,
-	fb_data			=> z3_fb_data,
-	fb_front			=> z3_front,
-	fb_c16			=> z3_c16,
-	fb_in				=> z3_fb_in,
-	flip_en			=> z3_flip_en,
-	busy				=> z3_busy,
-	st_req			=> st_req,
-	st_we				=> st_we,
-	st_addr			=> st_addr,
-	st_wdata			=> st_wdata,
-	st_ack			=> st_ack,
-	st_rdata			=> st_rdata
+	rst				=> areset_i,
+	mreset			=> reset,
+	ena_cpu			=> ena_cpu,
+	freeze			=> ts_freeze,
+	cpu_rst			=> ts_cpu_rst,
+	cpu_dirset		=> ts_dirset,
+	cpu_dir			=> ts_dir,
+	cpu_bound		=> cpu_bound,
+	cpu_reg			=> cpu_reg,
+	int_n				=> vid_int_n,
+	p7ffd				=> port_7ffd_reg,
+	pfe				=> port_xxfe_reg,
+	pe3				=> port_e3_reg,
+	sd_cs_n			=> zc_cs_n,
+	ay_addr			=> ay_addr,
+	ay_regs			=> ay_regs,
+	div_mapped		=> div_mapped,
+	ld_ports			=> ts_ld_ports,
+	ld_7ffd			=> ts_ld_7ffd,
+	ld_fe				=> ts_ld_fe,
+	ld_e3				=> ts_ld_e3,
+	ld_sd_cs_n		=> ts_ld_sd_cs_n,
+	ay_own			=> ts_ay_own,
+	ay_bdir			=> ts_ay_bdir,
+	ay_bc				=> ts_ay_bc,
+	ay_di				=> ts_ay_di,
+	ts_on				=> ts_on,
+	ts_period		=> ts_period,
+	key_back			=> ts_back,
+	key_fwd			=> ts_fwd,
+	pause				=> kb_pause,
+	dma_req			=> dma_req,
+	dma_we			=> dma_we,
+	dma_a				=> dma_a,
+	dma_d				=> dma_d,
+	dma_ack			=> dma_ack,
+	dma_q				=> dma_q,
+	sd_ready			=> sd_ready,
+	sd_idle			=> sd_idle,
+	sd_req			=> sd_req,
+	sd_we				=> sd_we,
+	sd_addr			=> sd_addr,
+	sd_start			=> sd_start,
+	sd_wdata			=> sd_wdata,
+	sd_wr_next		=> sd_wr_next,
+	sd_rd_valid		=> sd_rd_valid,
+	sd_rdata			=> sd_rdata,
+	busy				=> ts_busy,
+	test_res			=> ts_test_res,
+	test_show		=> ts_test_show,
+	dbg_st			=> ts_dbg_st,
+	dbg_pos			=> ts_dbg_pos,
+	dbg_count		=> ts_dbg_count
 );
 
--- the SDRAM of the board (32 MB) for the models of zx3d, in clk_bus
-U14: entity work.zx3d_sdram
+TS_DBG <= '0' & ts_test_res & ts_test_show & sd_cal_pass & port_7ffd_reg & ts_dbg_count & ts_dbg_pos & ts_dbg_st & ts_busy & ts_freeze & ts_cpu_rst & cpu_bound;
+TS_REG <= cpu_reg;
+
+-- the SDRAM of the board (32 MB): the snapshots, in clk_bus
+U13: entity work.ts_sdram
 port map (
 	clk				=> clk_bus_i,
 	rst				=> areset_i,
-	ready				=> sdr_ready,
-	req				=> st_req,
-	we					=> st_we,
-	addr				=> st_addr,
-	wdata				=> st_wdata,
-	ack				=> st_ack,
-	rdata				=> st_rdata,
+	ready				=> sd_ready,
+	idle				=> sd_idle,
+	cal_pass			=> sd_cal_pass,
+	cal_ok			=> sd_cal_ok,
+	req				=> sd_req,
+	we					=> sd_we,
+	addr				=> sd_addr,
+	start				=> sd_start,
+	wdata				=> sd_wdata,
+	wr_next			=> sd_wr_next,
+	rd_valid			=> sd_rd_valid,
+	rdata				=> sd_rdata,
 	sdr_a				=> SDR_A,
 	sdr_ba			=> SDR_BA,
 	sdr_dq_i			=> SDR_DQ_I,
@@ -714,34 +802,12 @@ port map (
 	sdr_we_n			=> SDR_WE_N
 );
 
-U13: entity work.zx3d_blit
-port map (
-	CLK				=> clk_bus_i,
-	RESET				=> reset,
-	FB_FRONT			=> z3_front,
-	FB_C16			=> z3_c16,
-	SCREEN7			=> port_7ffd_reg(3),
-	FB_ADDR			=> z3_fb_addr,
-	FB_LANE			=> z3_fb_lane,
-	FB_DATA			=> z3_fb_data,
-	FB_IN				=> z3_fb_in,
-	BLIT_REQ			=> blit_req,
-	BLIT_PAGE7		=> blit_page7,
-	BLIT_ALT			=> blit_alt,
-	BLIT_A			=> blit_a,
-	BLIT_D			=> blit_d,
-	BLIT_ACK			=> blit_ack,
-	BUSY				=> blit_busy
-);
-
 -- ------------------------------------------------------------------------------------------------- CPU data bus
 process (ram_oe_n, ram_do_bus, cs_xxfe, cpu_rd_n, cpu_iorq_n, cpu_m1_n, kb_do_bus, TAPE_IN, loa, hia, cpu_a_bus,
-			divmmc_en, zc_do_bus, ay_do, ms_x, ms_y, ms_z, ms_b, vid_pff_cs, vid_attr, z3_oe, z3_do)
+			divmmc_en, zc_do_bus, ay_do, ms_x, ms_y, ms_z, ms_b, vid_pff_cs, vid_attr)
 begin
 	if ram_oe_n = '0' then
 		cpu_di_bus <= ram_do_bus;
-	elsif z3_oe = '1' then
-		cpu_di_bus <= z3_do;
 	elsif cs_xxfe = '1' and cpu_rd_n = '0' then
 		cpu_di_bus <= '1' & not TAPE_IN & kb_do_bus;
 	elsif cpu_iorq_n = '0' and cpu_rd_n = '0' and cpu_m1_n = '1' and loa = x"EB" and divmmc_en = '1' then

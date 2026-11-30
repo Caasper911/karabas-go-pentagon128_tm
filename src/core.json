@@ -1,10 +1,10 @@
 {
-    "id": "pentagon128",
-    "name": "Pentagon 128",
-    "build": "26112907",
+    "id": "p128ts",
+    "name": "Pentagon 128 TS",
+    "build": "26113006",
     "visible": true,
     "type": "osd",
-    "order": 43,
+    "order": 44,
     "eeprom_bank": 255,
     "roms": [
     {"filename": "roms/128_std.rom", "address": 1048576},
@@ -19,6 +19,10 @@
     {"type": "S", "index": 1, "name": "DivMMC", "options": ["Off", "On"], "default": 1, "hotkey": "Menu+D"},
     {"type": "N", "index": 2, "name": "Pause", "options": ["Off", "On"], "default": 0, "hotkey": "Menu+P"},
     {"type": "T", "index": 3, "name": "NMI", "hotkey": "F11"},
-    {"type": "T", "index": 4, "name": "Reset", "hotkey": "F12"}
+    {"type": "T", "index": 4, "name": "Reset", "hotkey": "F12"},
+    {"type": "S", "index": 5, "name": "Timeshift", "options": ["Off", "On"], "default": 1, "hotkey": "Menu+T"},
+    {"type": "S", "index": 6, "name": "TS Period", "options": ["1 s", "2 s", "5 s", "10 s", "30 s", "60 s"], "default": 1},
+    {"type": "T", "index": 7, "name": "Snapshot back", "hotkey": "F9"},
+    {"type": "T", "index": 8, "name": "Snapshot fwd", "hotkey": "F10"}
     ]
 }

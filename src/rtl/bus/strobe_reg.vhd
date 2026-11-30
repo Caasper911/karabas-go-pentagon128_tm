@@ -21,6 +21,8 @@ port (
 	STROBE_N		: in std_logic;
 	EN				: in std_logic := '1';
 	D				: in std_logic_vector(W-1 downto 0);
+	LOAD			: in std_logic := '0';   -- Q takes LD_D (timeshift: a restored snapshot)
+	LD_D			: in std_logic_vector(W-1 downto 0) := (others => '0');
 	Q				: out std_logic_vector(W-1 downto 0)
 );
 end strobe_reg;
@@ -44,6 +46,8 @@ begin
 		end if;
 		if RESET = '1' then
 			q_r <= (others => INIT);
+		elsif LOAD = '1' then
+			q_r <= LD_D;
 		elsif STROBE_N = '1' and strobe_r = '0' and en_r = '1' then
 			q_r <= d_r;
 		end if;

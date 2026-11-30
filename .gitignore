@@ -36,3 +36,4 @@ src/sim/work/
 src/sim/work_*/
 src/sim/out/
 __pycache__/
+src/sim/ctx/work/

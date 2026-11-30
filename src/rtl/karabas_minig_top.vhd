@@ -1,8 +1,8 @@
 -------------------------------------------------------------------------------------------------------------------
--- Pentagon 128 for Karabas Go Mini rev.G: the board top (from karabas_minig_top.vhd of the Profi core)
--- The machine (pentagon128.vhd), the HDMI scandoubler (hdmi_frame), the OSD of link v2 (no activity icons)
--- (kg_l2_osd_overlay), HDMI (zhdmi_top), the I2S DAC (kg_pcm5102). Unused here: CF card / extender port, SDRAM,
--- FT812, ESP32, ADC, UART, MIDI, the SPI flash: their outputs are held inactive.
+-- Pentagon 128 timeshift for Karabas Go Mini rev.G: the board top (from karabas_minig_top.vhd of the Profi core)
+-- The machine (pentagon128.vhd; the SDRAM holds its snapshots), the HDMI scandoubler (hdmi_frame), the OSD of
+-- link v2 (no activity icons) (kg_l2_osd_overlay), HDMI (zhdmi_top), the I2S DAC (kg_pcm5102). Unused here: CF
+-- card / extender port, FT812, ESP32, ADC, UART, MIDI, the SPI flash: their outputs are held inactive.
 -------------------------------------------------------------------------------------------------------------------
 
 library ieee;
@@ -191,7 +191,9 @@ port map(
 	OSD_PW			=> osd_pw,
 	OSD_PH			=> osd_ph,
 	OSD_PLACE		=> osd_place,
-	OSD_ZOOM			=> osd_zoom
+	OSD_ZOOM			=> osd_zoom,
+	TS_DBG			=> open,
+	TS_REG			=> open
 );
 
 -- HDMI scandoubler
@@ -303,8 +305,8 @@ FLASH_SCK <= '1';
 FLASH_WP_N <= '1';
 FLASH_HOLD_N <= '1';
 
--- the SDRAM: DQ driven by zx3d_sdram while it writes; SDR_CLK = clk_bus inverted (the SDRAM takes what
--- zx3d_sdram puts out on the rising edge half a period later)
+-- the SDRAM: DQ driven by ts_sdram while it writes; SDR_CLK = clk_bus inverted (the SDRAM takes what
+-- ts_sdram puts out on the rising edge half a period later)
 SDR_DQ <= sdr_dq_o when sdr_dq_oe = '1' else (others => 'Z');
 u_sdr_clk: ODDR2
 generic map(DDR_ALIGNMENT => "NONE", INIT => '0', SRTYPE => "SYNC")

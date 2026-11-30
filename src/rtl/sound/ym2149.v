@@ -61,8 +61,16 @@ module ym2149
 	output [7:0] IOA_out,
 
 	input  [7:0] IOB_in,
-	output [7:0] IOB_out
+	output [7:0] IOB_out,
+
+	// timeshift: the registers for a snapshot (register i in bits 8i+7..8i), the selected register
+	output [127:0] REGS,
+	output [7:0] ADDR_O
 );
+
+assign REGS = {ymreg[15], ymreg[14], ymreg[13], ymreg[12], ymreg[11], ymreg[10], ymreg[9], ymreg[8],
+               ymreg[7], ymreg[6], ymreg[5], ymreg[4], ymreg[3], ymreg[2], ymreg[1], ymreg[0]};
+assign ADDR_O = addr;
 
 assign ACTIVE  = ~ymreg[7][5:0];
 assign IOA_out = ymreg[14];
