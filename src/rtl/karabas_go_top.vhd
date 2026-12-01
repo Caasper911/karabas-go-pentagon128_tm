@@ -287,13 +287,15 @@ WRD_N <= '1';
 WWR_N <= '1';
 WRESET_N <= '0';
 WD <= (others => 'Z');
-FDC_DRIVE <= (others => '1');
-FDC_MOTOR <= '1';
-FDC_DIR <= '1';
-FDC_STEP <= '1';
-FDC_WDATA <= '1';
-FDC_WGATE <= '1';
-FDC_SIDE_N <= '1';
+-- the floppy connector is not used: all its outputs 0 (the board inverts them: high = active; with 1 here the
+-- drive was selected, its motor on and its write gate open)
+FDC_DRIVE <= (others => '0');
+FDC_MOTOR <= '0';
+FDC_DIR <= '0';
+FDC_STEP <= '0';
+FDC_WDATA <= '0';
+FDC_WGATE <= '0';
+FDC_SIDE_N <= '0';
 FT_SPI_CS_N <= '1';
 FT_SPI_SCK <= '0';
 FT_SPI_MISO <= 'Z';
