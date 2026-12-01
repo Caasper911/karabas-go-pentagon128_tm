@@ -1,6 +1,7 @@
-# Pentagon 128 timeshift core, Karabas Go Mini rev.G only (for now): the ISE 14.7 command line flow of the Profi core.
+# Pentagon 128 TimeMachine core: Karabas Go, Mini, Mini rev.G: the ISE 14.7 command line flow of the Profi core.
 #
-#   make                 synthesis, implementation, bitstream, p128tm.kg (= make minig)
+#   make                 all boards one after the other: go, mini, minig (each: XST, MAP, PAR, bitgen, .kg)
+#   make minig           one board (go / mini / minig)
 #   make minig-xst       one step: minig-xst (.ngc), minig-impl (.bin), minig-core (.kg)
 #   make minig-report    LUTs, slices, block RAMs and the timing result of the last build
 #   make clean           the intermediate files (not the .bin / .kg files)
@@ -9,7 +10,7 @@
 # MAP and PAR run under tools/limited.sh (35 min each, 15 min of a silent log: the build rule of the cores).
 
 PART = xc6slx25-ftg256-2
-BOARDS = minig
+BOARDS = go mini minig
 
 SHELL = /bin/bash
 .SHELLFLAGS = -e -o pipefail -c
@@ -43,8 +44,14 @@ LIMITED = tools/limited.sh
 
 # map / par options of the Mini G build of the Profi core (cost table 3)
 MAP_T_minig ?= 4          # the table varies by build near full slices: run tools/par_multi.sh 4 5 (26112906: 5, 26112907: 4)
+MAP_T_go ?= 4
+MAP_T_mini ?= 4
 MAP_minig = -logic_opt off -ol high -xe n -t $(MAP_T_minig) -xt 0 -register_duplication off -r 4 -global_opt off -mt 2 -detail -ir off -pr b -lc off -power off
 PAR_minig = -ol high -xe n -mt 4
+MAP_go = -logic_opt off -ol high -xe n -t $(MAP_T_go) -xt 0 -register_duplication off -r 4 -global_opt off -mt 2 -detail -ir off -pr b -lc off -power off
+MAP_mini = -logic_opt off -ol high -xe n -t $(MAP_T_mini) -xt 0 -register_duplication off -r 4 -global_opt off -mt 2 -detail -ir off -pr b -lc off -power off
+PAR_go = $(PAR_minig)
+PAR_mini = $(PAR_minig)
 
 INCLUDES = $(wildcard ../modules/rtl/mcu/*.vh)
 

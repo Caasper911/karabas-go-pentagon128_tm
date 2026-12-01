@@ -1,6 +1,6 @@
 # Pentagon 128 TimeMachine: устройство
 
-Ядро для Karabas Go Mini rev.G (xc6slx25-2ftg256). Машина — Pentagon 128 из `src/pentagon128` репозитория
+Ядро для Karabas Go, Mini и Mini rev.G (у всех xc6slx25-2ftg256). Машина — Pentagon 128 из `src/pentagon128` репозитория
 karabas-go-core-zx3d (а тот — из Profi), без zx3d, экрана 16 цветов и 512 КБ. Добавлена «машина времени»:
 снимки всей машины в SDRAM.
 
@@ -8,7 +8,7 @@ karabas-go-core-zx3d (а тот — из Profi), без zx3d, экрана 16 ц
 
 | Что | Где |
 |---|---|
-| Плата: HDMI, OSD, ЦАП, SDR_CLK | `src/rtl/karabas_minig_top.vhd` |
+| Платы: видео, OSD, звук, SDR_CLK | `src/rtl/karabas_{go,mini,minig}_top.vhd` |
 | Машина | `src/rtl/pentagon128.vhd` |
 | Такты (PLL 50 → 28,125 МГц) | `src/rtl/clock/clock.vhd` |
 | Память (SRAM по слотам, DMA для снимков) | `src/rtl/memory/memory.vhd` |
@@ -228,3 +228,15 @@ Idle stop (`ts_engine`, `IDLE_N` = 30): после 30 автоматически
   кадр, затем F9, F10, F9. Проверяется: слот = ОЗУ в момент снимка, регистры в заголовке = `REG`; после
   восстановления ОЗУ = слот, `REG` и `#7FFD` = заголовок; ОЗУ через 300 000 тактов после двух восстановлений одного
   слота одинаково.
+
+## Платы
+
+| Плата | Видео | Звук | INT MCU | LUT / слайсы (26120201) |
+|---|---|---|---|---|
+| Go | VGA-ЦАП (OSD поверх картинки, `V_CLK` = инвертированный `clk_bus`), HDMI нет | PCM5102 (I2S) | `MCU_IO(0)` | 43 % / 62 % |
+| Mini | HDMI | сигма-дельта `AUDIO_L / R` | `MCU_IO(1)` | 52 % / 75 % |
+| Mini G | HDMI | PCM5102 (I2S) | `MCU_IO(1)` | 52 % / 74 % |
+
+Порты верхних модулей Go и Mini — как у ядра Profi, выводы в `karabas_go.ucf` / `karabas_mini.ucf` взяты оттуда,
+временные ограничения (такты, SRAM, SDRAM, MCU) — общие для трёх плат. Момент захвата при чтении SDRAM
+калибруется на каждой плате при старте (`ts_sdram`), так что разная разводка не мешает.

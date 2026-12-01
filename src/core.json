@@ -1,7 +1,7 @@
 {
     "id": "p128tm",
     "name": "Pentagon 128 TimeMachine",
-    "build": "26120112",
+    "build": "26120201",
     "visible": true,
     "type": "osd",
     "order": 44,
@@ -13,6 +13,8 @@
     {"filename": "fw/gui.bin", "address": 4194304}
     ],
     "boards": {
+        "go": {"bitstream": "karabas_go.bin", "link": 2},
+        "mini": {"bitstream": "karabas_mini.bin", "link": 2},
         "minig": {"bitstream": "karabas_minig.bin", "link": 2}
     },
     "osd": [

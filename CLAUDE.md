@@ -1,6 +1,6 @@
 # Pentagon 128 TimeMachine (timeshift)
 
-A Pentagon 128 core for Karabas Go Mini rev.G (Go / Mini later) that snapshots the whole machine into the SDRAM of
+A Pentagon 128 core for Karabas Go, Mini and Mini rev.G that snapshots the whole machine into the SDRAM of
 the board every period (OSD) and steps back / forward through the snapshots with Win + Left / Right (the OSD
 triggers Back / Forward), with a timeline panel drawn by its own GUI computer. Made from
 src/pentagon128 of ../karabas-go-core-zx3d (itself from karabas-go-core-profi): VHDL, SRAM only for the machine.
@@ -11,8 +11,13 @@ Kept: Pentagon 128 (128 KB), one AY / YM, DivMMC (esxDOS 0.9.0), USB keyboard, K
 - Layout: `modules/` = karabas-go-modules submodule (d3c2e42, as zx3d / Profi); `src/` = the core (rtl, sim, roms,
   core.json, Makefile, karabas_minig.prj with "../modules/..." paths); `src/make_core.py` = a text link to
   ../../karabas-go-tools/make_core/make_core.py.
-- Build: `cd src && make minig` (MAP / PAR under tools/limited.sh: 35 min, 15 min silent; tools/par_multi.sh for
-  cost tables near full slices); bump "build" in core.json with every change. Output p128tm.kg.
+- Build: `cd src && make` (go, mini, minig one after the other) or `make <board>` (MAP / PAR under tools/limited.sh:
+  35 min, 15 min silent; tools/par_multi.sh for cost tables near full slices); bump "build" in core.json with every
+  change. Output p128tm.kg (make_core --boards <board> keeps the other boards' bitstreams of the existing .kg).
+- Boards: rtl/karabas_{go,mini,minig}_top.vhd. Go / Mini have the ports of the Profi core tops (their UCF pin lists
+  come from karabas-go-core-profi, the timing part is ours, the same in all three). Go: no HDMI, the OSD picture
+  to the VGA DAC (V_CLK = clk_bus inverted), PCM5102 sound, MCU INT on MCU_IO(0). Mini: HDMI, sigma-delta sound
+  outputs (AUDIO_L / R; VHDL is not case sensitive: the mix signals are mix_l / mix_r), MCU INT on MCU_IO(1).
 - Timeshift: rtl/timeshift/ts_engine.v (ring, freeze, copy, restore), ts_sdram.v (bursts of 8). The T80
   (rtl/t80se) has the MiSTer REG / DIRSet / DIR debug port, extended here with HALT and WZ, plus BOUND: the
   instruction boundary at which REG is the whole CPU state (no pending write-back of the previous instruction:

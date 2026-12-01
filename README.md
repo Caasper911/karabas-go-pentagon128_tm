@@ -1,6 +1,6 @@
 # Pentagon 128 TimeMachine — Pentagon 128 с «машиной времени»
 
-Ядро Pentagon 128 для Karabas Go Mini rev.G (позже — Go и Mini), которое само делает снимки состояния машины в
+Ядро Pentagon 128 для Karabas Go, Mini и Mini rev.G, которое само делает снимки состояния машины в
 SDRAM платы и позволяет вернуться назад: **Win+←** — на снимок раньше, **Win+→** — на снимок позже.
 
 Основа — ядро Pentagon 128 из [karabas-go-core-zx3d](../karabas-go-core-zx3d) (`src/pentagon128`), от него
@@ -48,7 +48,8 @@ DivMMC (esxDOS 0.9.0) включён всегда.
 ```sh
 git clone --recursive <repo>          # подмодуль modules (karabas-go-modules)
 cd src
-make minig                            # XST, MAP, PAR, bitgen -> karabas_minig.bin, p128tm.kg
+make                                  # все платы по очереди: go, mini, minig -> karabas_*.bin, p128tm.kg
+make minig                            # одна плата (go / mini / minig)
 make minig-report                     # LUT, слайсы, BRAM, тайминг
 ```
 
