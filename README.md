@@ -3,8 +3,8 @@
 Ядро Pentagon 128 для Karabas Go, Mini и Mini rev.G, которое само делает снимки состояния машины в
 SDRAM платы и позволяет вернуться назад: **Win+←** — на снимок раньше, **Win+→** — на снимок позже.
 
-Основа — ядро Pentagon 128 из [karabas-go-core-zx3d](../karabas-go-core-zx3d) (`src/pentagon128`), от него
-оставлены Pentagon 128 (128 КБ), один AY / YM, DivMMC (esxDOS), USB-клавиатура и Kempston-мышь.
+Основа — Pentagon 128 на базе ядра Profi (karabas-go-core-profi): Pentagon 128 (128 КБ), один AY / YM, DivMMC
+(esxDOS), USB-клавиатура и Kempston-мышь.
 
 ## Как пользоваться
 
