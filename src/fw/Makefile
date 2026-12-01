@@ -17,8 +17,8 @@ LDFLAGS := -march=rv32i -mabi=ilp32 -nostdlib -nostartfiles -Wl,--gc-sections -T
 
 all: gui.bin gui_fw0.hex
 
-gui.elf: crt0.S gui.c mmio.h link.ld
-	$(CROSS)gcc $(CFLAGS) $(LDFLAGS) crt0.S gui.c -lgcc -o $@
+gui.elf: crt0.S font.S ../roms/font.bin gui.c mmio.h link.ld
+	$(CROSS)gcc $(CFLAGS) $(LDFLAGS) crt0.S font.S gui.c -lgcc -o $@
 	$(CROSS)size $@
 
 gui.bin: gui.elf
@@ -29,3 +29,10 @@ gui_fw0.hex: gui.bin mkhex4.py
 
 clean:
 	rm -f gui.elf gui.bin gui_fw*.hex
+
+# the panel drawn on the PC (host gcc): ../sim/out/panel_preview.png
+preview: preview.c gui.c mmio.h ../roms/font.bin
+	$(PYTHON) -c "d=open('../roms/font.bin','rb').read(); open('font_host.c','w').write('#include <stdint.h>\nconst uint8_t font[96][8] = {' + ','.join('{'+','.join(str(b) for b in d[i*8:i*8+8])+'}' for i in range(96)) + '};\n')"
+	gcc -O1 -o preview.exe preview.c font_host.c
+	./preview.exe
+	$(PYTHON) ppm2png.py preview.ppm ../sim/out/panel_preview.png

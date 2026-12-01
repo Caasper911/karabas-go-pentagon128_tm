@@ -49,7 +49,7 @@ PAR_minig = -ol high -xe n -mt 4
 INCLUDES = $(wildcard ../modules/rtl/mcu/*.vh)
 
 # the GUI program (src/fw: xPack riscv-none-elf-gcc), a ROM item of core.json
-fw/gui.bin: $(wildcard fw/*.c fw/*.h fw/*.S fw/link.ld fw/Makefile)
+fw/gui.bin: $(wildcard fw/*.c fw/*.h fw/*.S fw/link.ld fw/Makefile) roms/font.bin
 	$(MAKE) -C fw PYTHON=$(PYTHON)
 
 .PHONY: all clean $(BOARDS) $(BOARDS:=-xst) $(BOARDS:=-impl) $(BOARDS:=-core) $(BOARDS:=-report)

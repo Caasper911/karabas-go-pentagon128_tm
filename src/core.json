@@ -1,7 +1,7 @@
 {
     "id": "p128ts",
     "name": "Pentagon 128 TS",
-    "build": "26120103",
+    "build": "26120104",
     "visible": true,
     "type": "osd",
     "order": 44,

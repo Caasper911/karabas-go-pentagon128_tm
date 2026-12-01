@@ -877,6 +877,7 @@ port map (
 	ovl_hit			=> gui_hit,
 	ovl_ix			=> gui_ix,
 	kbd				=> kbd,
+	border			=> port_xxfe_reg(2 downto 0),
 	int_n				=> vid_int_n,
 	ts_oldest		=> st_oldest,
 	ts_newest		=> st_newest,

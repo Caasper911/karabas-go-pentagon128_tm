@@ -39,3 +39,6 @@ __pycache__/
 src/sim/ctx/work/
 src/fw/gui.elf
 src/fw/gui_fw?.hex
+src/fw/preview.exe
+src/fw/preview.ppm
+src/fw/font_host.c

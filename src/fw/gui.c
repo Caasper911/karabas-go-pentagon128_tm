@@ -20,36 +20,8 @@
 #define REP_FIRST 20           /* key repeat: first after 0.4 s, then every 3 frames */
 #define REP_NEXT  3
 
-/* ------------------------------------------------------------------------------------------- the font: 8 x 8 */
-static const uint8_t glyphs[][8] = {
-	{0x3C,0x66,0x6E,0x76,0x66,0x66,0x3C,0x00}, /* 0 */
-	{0x18,0x38,0x18,0x18,0x18,0x18,0x7E,0x00}, /* 1 */
-	{0x3C,0x66,0x06,0x0C,0x30,0x60,0x7E,0x00}, /* 2 */
-	{0x3C,0x66,0x06,0x1C,0x06,0x66,0x3C,0x00}, /* 3 */
-	{0x0C,0x1C,0x3C,0x6C,0x7E,0x0C,0x0C,0x00}, /* 4 */
-	{0x7E,0x60,0x7C,0x06,0x06,0x66,0x3C,0x00}, /* 5 */
-	{0x1C,0x30,0x60,0x7C,0x66,0x66,0x3C,0x00}, /* 6 */
-	{0x7E,0x06,0x0C,0x18,0x30,0x30,0x30,0x00}, /* 7 */
-	{0x3C,0x66,0x66,0x3C,0x66,0x66,0x3C,0x00}, /* 8 */
-	{0x3C,0x66,0x66,0x3E,0x06,0x0C,0x38,0x00}, /* 9 */
-	{0x00,0x24,0x7E,0x24,0x24,0x7E,0x24,0x00}, /* # */
-	{0x00,0x06,0x0C,0x18,0x30,0x60,0x00,0x00}, /* / */
-	{0x00,0x18,0x18,0x00,0x18,0x18,0x00,0x00}, /* : */
-	{0x00,0x00,0x00,0x7E,0x00,0x00,0x00,0x00}, /* - */
-	{0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00}, /* space */
-};
-
-static int glyph(char c)
-{
-	if (c >= '0' && c <= '9') return c - '0';
-	switch (c) {
-	case '#': return 10;
-	case '/': return 11;
-	case ':': return 12;
-	case '-': return 13;
-	default: return 14;
-	}
-}
+/* ------------------------------------------------------------------------------------------- the font */
+extern const uint8_t font[96][8];          /* src/roms/font.bin (font.S): ASCII 32..127 */
 
 /* ------------------------------------------------------------------------------------------- the panel */
 static uint32_t pix[WIN_H][32];    /* the panel drawn here, then copied to the window */
@@ -62,16 +34,27 @@ static void put(int x, int y, int c)
 	*w = (*w & ~(0xFu << sh)) | ((uint32_t)c << sh);
 }
 
-static void text(int x, int y, const char *s, int c)
+/* a string with an outline of colour o around its points (readable on any border) */
+static void text(int x, int y, const char *s, int c, int o)
 {
-	for (; *s; s++, x += 8) {
-		const uint8_t *g = glyphs[glyph(*s)];
-		for (int r = 0; r < 8; r++)
-			for (int b = 0; b < 8; b++)
-				if (g[r] & (0x80 >> b))
-					put(x + b, y + r, c);
-	}
+	for (int pass = 0; pass < 2; pass++)
+		for (int i = 0, cx = x; s[i]; i++, cx += 8) {
+			int ch = (unsigned char)s[i];
+			const uint8_t *g = font[(ch < 32 || ch > 127) ? 0 : ch - 32];
+			for (int r = 0; r < 8; r++)
+				for (int b = 0; b < 8; b++)
+					if (g[r] & (0x80 >> b)) {
+						if (pass == 0) {
+							for (int dy = -1; dy <= 1; dy++)
+								for (int dx = -1; dx <= 1; dx++)
+									put(cx + b + dx, y + r + dy, o);
+						} else
+							put(cx + b, y + r, c);
+					}
+		}
 }
+
+
 
 static void fill(int c)
 {
@@ -157,21 +140,34 @@ static void stamp(int slot)
 }
 
 /* ------------------------------------------------------------------------------------------- the panel drawn */
+/* The background is transparent: the border of the machine shows through. The colours of the points are chosen
+   against the border colour: black on a light border (green, cyan, yellow, white), white on a dark one; the text
+   has an outline of the other one, the marker an accent colour unlike the border. */
 static void draw(uint32_t ts0)
 {
 	int oldest = (ts0 >> 8) & 0xFF, newest = (ts0 >> 16) & 0xFF, pos = (ts0 >> 24) & 0xFF;
 	int count = (ts0 & TS0_EMPTY) ? 0 : ring_n(oldest, newest) + 1;
 	int idx = ring_n(oldest, pos);           /* 0 = the oldest */
+	int border = R_BORDER & 7;
+	int light = border >= 4;                 /* G set: green, cyan, yellow, white */
+	int fg = light ? C_BLACK : C_WHITE, ol = light ? C_WHITE : C_BLACK;
+	int accent = (border == 6 || border == 2 || border == 3) ? C_CYAN : (light ? 10 : C_YELLOW);   /* 10: bright red */
 	char buf[10];
 
-	fill(C_BLACK);
+	fill(C_NONE);
+	/* the dashed frame around the window */
+	for (int x = 0; x < 256; x++)
+		if ((x & 3) < 2) { put(x, 0, fg); put(x, WIN_H - 1, fg); }
+	for (int y = 0; y < WIN_H; y++)
+		if ((y & 3) < 2) { put(0, y, fg); put(255, y, fg); }
+
 	if (count) {
 		buf[0] = '#';
 		dec3(buf + 1, idx + 1);
 		buf[4] = '/';
 		dec3(buf + 5, count);
 		buf[8] = 0;
-		text(4, 0, buf, C_WHITE);
+		text(6, 3, buf, fg, ol);
 		if (t_ok[pos]) {
 			bcd2(buf, t_h[pos]); buf[2] = ':';
 			bcd2(buf + 3, t_m[pos]); buf[5] = ':';
@@ -180,22 +176,30 @@ static void draw(uint32_t ts0)
 			buf[0] = '-'; buf[1] = '-'; buf[2] = ':'; buf[3] = '-'; buf[4] = '-'; buf[5] = ':'; buf[6] = '-'; buf[7] = '-';
 			buf[8] = 0;
 		}
-		text(256 - 4 - 64, 0, buf, C_YELLOW);
+		text(256 - 6 - 64, 3, buf, fg, ol);
 	}
-	/* the timeline: the newest at the right end, a point per snapshot */
-	int x0 = 256 - count;
-	for (int x = 0; x < 256; x++)
-		put(x, 16, C_GREY);
-	for (int i = 0; i < count; i++)
-		for (int y = 12; y < 21; y++)
-			put(x0 + i, y, (i & 1) ? C_GREEN : C_BGREEN);
+	/* the timeline: the newest at the right end (inside the frame), a point per snapshot: a long tick every
+	   tenth from the newest, a short one else */
+	int x0 = 254 - count;
+	for (int x = 2; x < 254; x++)
+		put(x, 19, fg);
+	for (int i = 0; i < count; i++) {
+		int from_new = count - 1 - i;
+		while (from_new >= 10) from_new -= 10;
+		int top = (from_new == 0) ? 14 : 16;
+		for (int y = top; y < 19; y++)
+			put(x0 + i, y, fg);
+	}
 	if (count) {
 		int xm = x0 + idx;
-		for (int y = 10; y < 23; y++)
-			put(xm, y, C_WHITE);
+		for (int y = 12; y < 22; y++) {
+			put(xm - 1, y, ol);
+			put(xm, y, accent);
+			put(xm + 1, y, ol);
+		}
 		for (int r = 0; r < 5; r++)              /* the marker under it */
 			for (int x = xm - r; x <= xm + r; x++)
-				put(x, 24 + r, C_YELLOW);
+				put(x, 23 + r, accent);
 	}
 	show();
 }
