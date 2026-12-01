@@ -29,13 +29,14 @@ port (
 	SDR_RAS_N : out std_logic;
 	SDR_CAS_N : out std_logic;
 	SDR_WE_N : out std_logic;
+	SDR_DQM : out std_logic_vector(1 downto 0);
 	RGB_CLK : out std_logic;
 	RGB : out std_logic_vector(8 downto 0);
 	RGB_FRAME : out std_logic;
 	SIM_TS : in std_logic := '0';
 	SIM_BACK : in std_logic := '0';
 	SIM_FWD : in std_logic := '0';
-	TS_DBG : out std_logic_vector(43 downto 0);
+	TS_DBG : out std_logic_vector(63 downto 0);
 	TS_REG : out std_logic_vector(228 downto 0)
 );
 end pentagon128_sim;
@@ -50,7 +51,7 @@ begin
 		CLK_50MHZ => CLK_50MHZ, CLK_BUS => CLK_BUS, CLK_8 => open, ARESET => ARESET,
 		MA => MA, MD => md, MWR_N => mwr_n_i, MRD_N => mrd_n_i,
 		SDR_A => SDR_A, SDR_BA => SDR_BA, SDR_DQ_I => SDR_DQ_I, SDR_DQ_O => SDR_DQ_O, SDR_DQ_OE => open,
-		SDR_DQM => open, SDR_RAS_N => SDR_RAS_N, SDR_CAS_N => SDR_CAS_N, SDR_WE_N => SDR_WE_N,
+		SDR_DQM => SDR_DQM, SDR_RAS_N => SDR_RAS_N, SDR_CAS_N => SDR_CAS_N, SDR_WE_N => SDR_WE_N,
 		SD_CS_N => open, SD_DI => open, SD_DO => '1', SD_CLK => open,
 		RGB_CLK => RGB_CLK, RGB => RGB, RGB_HS => open, RGB_VS => open, RGB_BLANK => open, RGB_FRAME => RGB_FRAME,
 		RGB_PIXEL => open, VMODE => open, DVI_ONLY => open,

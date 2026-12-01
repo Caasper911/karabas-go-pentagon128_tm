@@ -1,7 +1,7 @@
 {
     "id": "p128ts",
     "name": "Pentagon 128 TS",
-    "build": "26113007",
+    "build": "26120101",
     "visible": true,
     "type": "osd",
     "order": 44,
@@ -21,7 +21,7 @@
     {"type": "T", "index": 3, "name": "NMI", "hotkey": "F11"},
     {"type": "T", "index": 4, "name": "Reset", "hotkey": "F12"},
     {"type": "S", "index": 5, "name": "Timeshift", "options": ["Off", "On"], "default": 1, "hotkey": "Menu+T"},
-    {"type": "S", "index": 6, "name": "TS Period", "options": ["1 s", "2 s", "5 s", "10 s", "30 s", "60 s"], "default": 1},
+    {"type": "S", "index": 6, "name": "TS Period", "options": ["0.2 s", "0.5 s", "1 s", "2 s", "5 s", "10 s", "30 s", "60 s"], "default": 3},
     {"type": "T", "index": 7, "name": "Snapshot back", "hotkey": "F9"},
     {"type": "T", "index": 8, "name": "Snapshot fwd", "hotkey": "F10"}
     ]

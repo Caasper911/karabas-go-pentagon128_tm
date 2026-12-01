@@ -3,7 +3,9 @@
 // (karabas-go-core-zx3d: the same clock, the same timing checked on the Mini G), with bursts of 8 words.
 //
 // Every access is a burst of 8 words at an address with a[2:0] = 0 (never across a row): ACTIVE, then READ or
-// WRITE with auto precharge. The word address: bank a[23:22], row a[21:9], column a[8:0]. Mode: CAS latency 2,
+// WRITE with auto precharge. A byte write (bwr: the undo log of ts_engine) is a write burst at the column of the
+// word itself (the burst wraps in its 8 words) with DQM masking all but one byte lane of the first word (bsel:
+// 1 = the high byte), the byte bdata on both lanes; it takes no words from wdata (no wr_next). The word address: bank a[23:22], row a[21:9], column a[8:0]. Mode: CAS latency 2,
 // burst 8, sequential.
 // A request (req, we, addr) is held until start (one clock). A write takes its 8 words from wdata in the clocks
 // of wr_next (combinational: the word of this clock goes out at its end, the source moves on at the same edge);
@@ -35,6 +37,9 @@ module ts_sdram #(
 	input  wire        req,
 	input  wire        we,
 	input  wire [23:0] addr,
+	input  wire        bwr,                // a byte write (taken with the request)
+	input  wire        bsel,
+	input  wire [7:0]  bdata,
 	output reg         start,
 	input  wire [15:0] wdata,
 	output wire        wr_next,
@@ -47,7 +52,7 @@ module ts_sdram #(
 	input  wire [15:0] sdr_dq_i,
 	output reg  [15:0] sdr_dq_o,
 	output reg         sdr_dq_oe,
-	output wire [1:0]  sdr_dqm,
+	output reg  [1:0]  sdr_dqm,
 	output wire        sdr_ras_n,
 	output wire        sdr_cas_n,
 	output wire        sdr_we_n
@@ -64,6 +69,8 @@ module ts_sdram #(
 	reg        rdue;
 	reg        acc_we;
 	reg [8:0]  acc_col;
+	reg        acc_bwr, acc_bsel;
+	reg [7:0]  acc_bdata;
 
 	// calibration
 	localparam [23:0] CAL_ADDR = 24'hFFFFF8;  // above the slots and the headers
@@ -119,16 +126,16 @@ module ts_sdram #(
 	endfunction
 
 	assign {sdr_ras_n, sdr_cas_n, sdr_we_n} = cmd;
-	assign sdr_dqm = 2'b00;
 	assign ready = cal_done;
 	assign idle = (st == S_IDLE);
-	assign wr_next = cal_done && (((st == S_ACT) && acc_we) || (st == S_WR));
+	assign wr_next = cal_done && !acc_bwr && (((st == S_ACT) && acc_we) || (st == S_WR));
 
 	always @(posedge clk) begin
 		cmd       <= CMD_NOP;
 		start     <= 1'b0;
 		rd_valid  <= 1'b0;
 		sdr_dq_oe <= 1'b0;
+		sdr_dqm   <= 2'b00;
 		if (rcnt != 10'h3FF)
 			rcnt <= rcnt + 1'b1;
 		if (rcnt >= REFRESH_CLOCKS)
@@ -188,7 +195,10 @@ module ts_sdram #(
 				sdr_ba  <= addr_i[23:22];
 				sdr_a   <= addr_i[21:9];
 				acc_we  <= we_i;
-				acc_col <= {addr_i[8:3], 3'b000};
+				acc_bwr <= cal_done && bwr;
+				acc_bsel <= bsel;
+				acc_bdata <= bdata;
+				acc_col <= (cal_done && bwr) ? addr_i[8:0] : {addr_i[8:3], 3'b000};
 				start   <= cal_done;
 				cal_bad <= 2'b00;
 				st      <= S_ACT;
@@ -196,13 +206,15 @@ module ts_sdram #(
 		S_ACT: begin                        // tRCD 20 ns < one clock
 			cmd       <= acc_we ? CMD_WRITE : CMD_READ;
 			sdr_a     <= {4'b0010, acc_col};      // A10: auto precharge
-			sdr_dq_o  <= wdata_i;
+			sdr_dq_o  <= acc_bwr ? {acc_bdata, acc_bdata} : wdata_i;
+			sdr_dqm   <= acc_bwr ? (acc_bsel ? 2'b01 : 2'b10) : 2'b00;
 			sdr_dq_oe <= acc_we;
 			cnt       <= 15'd1;
 			st        <= acc_we ? S_WR : S_RD;
 		end
 		S_WR: begin                         // words 1..7
 			sdr_dq_o  <= wdata_i;
+			sdr_dqm   <= acc_bwr ? 2'b11 : 2'b00;      // a byte write: words 1..7 masked
 			sdr_dq_oe <= 1'b1;
 			cnt       <= cnt + 1'b1;
 			if (cnt == 15'd7) begin

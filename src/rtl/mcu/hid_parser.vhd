@@ -151,7 +151,10 @@ architecture rtl of hid_parser is
 		constant FK : nat_arr(0 to 9) := (ZX_K_A, ZX_K_B, ZX_K_C, ZX_K_D, ZX_K_E, ZX_K_F, ZX_K_G,
 			ZX_K_H, ZX_K_I, ZX_K_J);
 	begin
-		profi := kt = 0;
+		-- this core has the Spectrum keyboard only: no Profi entries at all. On the board the table came out as
+		-- the Profi one with KB_TYPE = '1' (F9 / F10 gave I / J, Esc CS + 1), with profi as a constant and as a
+		-- variable alike (an XST problem with this ROM): with both halves the same it cannot matter.
+		profi := false;
 		sh := shi = 1;
 		if sh then shl := '1'; else shl := '0'; end if;
 		-- letters, digits, numpad digits

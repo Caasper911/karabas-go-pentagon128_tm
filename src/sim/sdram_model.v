@@ -3,7 +3,7 @@
 // falling edges of clk). Made from sdram_model.v of karabas-go-core-zx3d (burst 1 only there).
 // A read word is driven from the edge CL (+ i) after the READ until the next edge only, so a controller that takes
 // it one clock early or late reads 16'hDEAD. Write words: the WRITE edge and the BL - 1 edges after it. Checks:
-// a command during a write burst, a READ / WRITE to a bank without a row.
+// a command during a write burst, a READ / WRITE to a bank without a row. Writes honour DQM (byte masks).
 // The memory: 2^19 words: address bits 18..0, but #FFxxxx (the snapshot headers of the timeshift core) goes to
 // #7xxxx: slots 0..6 of 128 KB and the headers fit.
 `timescale 1ns / 1ps
@@ -17,6 +17,7 @@ module sdram_model (
 	input  wire        cas_n,
 	input  wire        we_n,
 	input  wire [15:0] dq_in,             // from the controller (when it drives)
+	input  wire [1:0]  dqm,               // write byte masks (1 = the byte is not written)
 	output reg  [15:0] dq_out
 );
 	localparam AW = 19;
@@ -54,6 +55,10 @@ module sdram_model (
 		seq = (bl == 4'd1) ? base : {base[23:3], (base[2:0] & ~(bl[2:0] - 3'd1)) | ((base[2:0] + n[2:0]) & (bl[2:0] - 3'd1))};
 	endfunction
 
+	task wmask(input [AW-1:0] x);
+		mem[x] <= {dqm[1] ? mem[x][15:8] : dq_in[15:8], dqm[0] ? mem[x][7:0] : dq_in[7:0]};
+	endtask
+
 	always @(negedge clk) begin
 		dq_out <= rdue[0] ? mem[idx(ra[0])] : 16'hDEAD;
 		rdue <= rdue >> 1;
@@ -64,7 +69,7 @@ module sdram_model (
 				$display("sdram_model: ERROR command %b during a write burst at %0t", cmd, $time);
 				errors = errors + 1;
 			end
-			mem[idx(seq(wa, wi))] <= dq_in;
+			wmask(idx(seq(wa, wi)));
 			wi <= wi + 1'b1;
 			wleft <= wleft - 1'b1;
 		end
@@ -92,7 +97,7 @@ module sdram_model (
 				$display("sdram_model: ERROR WRITE of a closed bank at %0t", $time);
 				errors = errors + 1;
 			end
-			mem[idx(col_addr)] <= dq_in;
+			wmask(idx(col_addr));
 			wa <= col_addr;
 			wi <= 4'd1;
 			wleft <= bl - 1'b1;

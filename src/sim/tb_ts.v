@@ -32,7 +32,8 @@ module tb_ts;
 	wire [1:0]  sdr_ba;
 	wire [15:0] sdr_dq_o, sdr_dq_i;
 	wire        sdr_ras_n, sdr_cas_n, sdr_we_n;
-	wire [43:0] dbg;
+	wire [63:0] dbg;
+	wire [1:0]  sdr_dqm;
 	wire [228:0] cpu_reg;
 	reg         ts_on = 1, k_back = 0, k_fwd = 0;
 
@@ -40,14 +41,14 @@ module tb_ts;
 		.CLK_50MHZ(clk50), .CLK_BUS(clk_bus), .ARESET(areset),
 		.MA(ma), .MD_I(md_i), .MD_O(md), .MWR_N(mwr_n), .MRD_N(mrd_n),
 		.SDR_A(sdr_a), .SDR_BA(sdr_ba), .SDR_DQ_I(sdr_dq_i), .SDR_DQ_O(sdr_dq_o), .SDR_RAS_N(sdr_ras_n),
-		.SDR_CAS_N(sdr_cas_n), .SDR_WE_N(sdr_we_n),
+		.SDR_CAS_N(sdr_cas_n), .SDR_WE_N(sdr_we_n), .SDR_DQM(sdr_dqm),
 		.RGB_CLK(rgb_clk), .RGB(rgb), .RGB_FRAME(frame),
 		.SIM_TS(ts_on), .SIM_BACK(k_back), .SIM_FWD(k_fwd), .TS_DBG(dbg), .TS_REG(cpu_reg)
 	);
 
 	sram_model u_sram (.a(ma), .d_in(md), .d_out(md_i), .oe_n(mrd_n[0]), .we_n(mwr_n[0]));
 	sdram_model u_sdram (.clk(clk_bus), .a(sdr_a), .ba(sdr_ba), .ras_n(sdr_ras_n), .cas_n(sdr_cas_n),
-	                     .we_n(sdr_we_n), .dq_in(sdr_dq_o), .dq_out(sdr_dq_i));
+	                     .we_n(sdr_we_n), .dq_in(sdr_dq_o), .dqm(sdr_dqm), .dq_out(sdr_dq_i));
 
 	wire [3:0] st = dbg[7:4];
 	wire [7:0] pos = dbg[15:8];
@@ -57,6 +58,8 @@ module tb_ts;
 	wire [7:0] cal_pass = dbg[39:32];
 	wire       test_show = dbg[40];
 	wire [1:0] test_res = dbg[42:41];
+	wire       t0 = dbg[43];
+	wire [12:0] nlog = dbg[56:44];
 	reg        test_show_r = 0;
 	integer    tests = 0;
 	always @(posedge clk_bus) begin
@@ -67,7 +70,8 @@ module tb_ts;
 			if (test_res != 2'b00 || cal_pass[3:0] == 4'd0 || cal_pass[7:4] == 4'd0) errors = errors + 1;
 		end
 	end
-	localparam S_SAVE = 4'd5, S_LOAD = 4'd6, S_APPLY = 4'd7, S_REL = 4'd8, S_DONE = 4'd9, S_VERIFY = 4'd10;
+	localparam S_SAVE = 4'd5, S_LOAD = 4'd6, S_APPLY = 4'd7, S_REL = 4'd8, S_DONE = 4'd9, S_VERIFY = 4'd10,
+	           S_UNDO = 4'd11, S_FIN = 4'd12;
 	wire [7:0] jslot = SELFTEST ? 8'd254 : pos;   // the slot of the job (the self-test: the test slot)
 
 	// the SDRAM model: slot s word i at {s[2:0], i}, header word w at {3'b111, s * 32 + w} (sdram_model.v)
@@ -92,14 +96,29 @@ module tb_ts;
 			hdr[16 * w +: 16] = hdr_word(s, w);
 	endtask
 
+	reg [7:0]   ram_t0 [0:131071];          // the RAM at T0 of an automatic snapshot
+	reg         use_t0 = 0;
+	reg [228:0] reg_t0;
+	always @(posedge clk_bus)
+		if (t0) begin
+			#1;
+			for (i = 0; i < 131072; i = i + 1)
+				ram_t0[i] = u_sram.mem[i];
+			reg_t0 = cpu_reg;
+			use_t0 = 1;
+		end
+	function [7:0] ref_byte(input [16:0] x);
+		ref_byte = use_t0 ? ram_t0[x] : u_sram.mem[x];
+	endfunction
+
 	task cmp_slot(input [7:0] s, input [80*8-1:0] what);
 		begin
 			nbad = 0;
 			for (i = 0; i < 65536; i = i + 1)
-				if (slot_word(s, i) !== {u_sram.mem[2 * i + 1], u_sram.mem[2 * i]}) begin
+				if (slot_word(s, i) !== {ref_byte(2 * i + 1), ref_byte(2 * i)}) begin
 					if (nbad < 5)
-						$display("tb_ts: ERROR %0s slot %0d word %h: SDRAM %h, SRAM %h", what, s, i, slot_word(s, i),
-						         {u_sram.mem[2 * i + 1], u_sram.mem[2 * i]});
+						$display("tb_ts: ERROR %0s slot %0d word %h: SDRAM %h, %0s %h", what, s, i, slot_word(s, i),
+						         use_t0 ? "RAM at T0" : "SRAM", {ref_byte(2 * i + 1), ref_byte(2 * i)});
 					nbad = nbad + 1;
 				end
 			if (nbad) errors = errors + 1;
@@ -111,12 +130,13 @@ module tb_ts;
 		st_r <= st;
 		freeze_r <= freeze;
 		if (st == S_SAVE)
-			reg_frozen <= cpu_reg;
-		// a save done (S_SAVE -> S_DONE or S_LOAD): pos = the slot just written
-		if (st_r == S_SAVE && st != S_SAVE) begin
+			reg_frozen <= use_t0 ? reg_t0 : cpu_reg;
+		// a save done (S_FIN -> S_DONE or S_LOAD: pos = the slot just written; S_UNDO -> S_VERIFY: the test slot)
+		if ((st_r == S_FIN && st != S_FIN) || (st_r == S_UNDO && st == S_VERIFY)) begin
 			#1;
 			saves = saves + 1;
-			$display("tb_ts: save %0d: slot %0d, ring %0d, at %0t", saves, (st == S_VERIFY) ? 8'd254 : pos, count, $time);
+			$display("tb_ts: save %0d: slot %0d, ring %0d, %0s, undo log %0d entries, at %0t", saves,
+			         (st == S_VERIFY) ? 8'd254 : pos, count, use_t0 ? "CPU running" : "CPU frozen", nlog, $time);
 			cmp_slot((st == S_VERIFY) ? 8'd254 : pos, "save");
 			read_hdr((st == S_VERIFY) ? 8'd254 : pos);
 			if (hdr[228:0] !== reg_frozen || hdr[511:496] !== 16'h5354) begin
@@ -125,6 +145,7 @@ module tb_ts;
 			end
 			$display("tb_ts:   PC %h SP %h halt %b iff1 %b im %0d 7FFD %h pf %0d", hdr[79:64], hdr[63:48], hdr[212], hdr[210],
 			         hdr[209:208], hdr[239:232], hdr[416:400]);
+			use_t0 = 0;
 		end
 		// a restore copied (S_LOAD -> S_APPLY)
 		if (st_r == S_LOAD && st == S_APPLY) begin

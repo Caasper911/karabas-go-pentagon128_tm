@@ -103,7 +103,7 @@ port (
 	SIM_TS : in std_logic := '0';
 	SIM_BACK : in std_logic := '0';
 	SIM_FWD : in std_logic := '0';
-	TS_DBG : out std_logic_vector(43 downto 0);
+	TS_DBG : out std_logic_vector(63 downto 0);
 	TS_REG : out std_logic_vector(228 downto 0)
 );
 end pentagon128;
@@ -207,6 +207,9 @@ signal dma_a : std_logic_vector(16 downto 0);
 signal dma_d, dma_q : std_logic_vector(7 downto 0);
 signal sd_ready, sd_idle, sd_req, sd_we, sd_start, sd_wr_next, sd_rd_valid : std_logic;
 signal sd_addr : std_logic_vector(23 downto 0);
+signal sd_bwr, sd_bsel, ts_dbg_t0 : std_logic;
+signal sd_bdata : std_logic_vector(7 downto 0);
+signal ts_dbg_log : std_logic_vector(12 downto 0);
 signal sd_wdata, sd_rdata : std_logic_vector(15 downto 0);
 signal ay_bdir_m, ay_bc_m : std_logic;
 signal ay_di_m : std_logic_vector(7 downto 0);
@@ -733,6 +736,9 @@ port map (
 	cpu_dir			=> ts_dir,
 	cpu_bound		=> cpu_bound,
 	cpu_reg			=> cpu_reg,
+	cpu_mreq_n		=> cpu_mreq_n,
+	cpu_wr_n			=> cpu_wr_n,
+	cpu_a				=> cpu_a_bus,
 	int_n				=> vid_int_n,
 	p7ffd				=> port_7ffd_reg,
 	pfe				=> port_xxfe_reg,
@@ -766,6 +772,9 @@ port map (
 	sd_req			=> sd_req,
 	sd_we				=> sd_we,
 	sd_addr			=> sd_addr,
+	sd_bwr			=> sd_bwr,
+	sd_bsel			=> sd_bsel,
+	sd_bdata			=> sd_bdata,
 	sd_start			=> sd_start,
 	sd_wdata			=> sd_wdata,
 	sd_wr_next		=> sd_wr_next,
@@ -775,11 +784,13 @@ port map (
 	test_res			=> ts_test_res,
 	test_show		=> ts_test_show,
 	dbg_st			=> ts_dbg_st,
+	dbg_t0			=> ts_dbg_t0,
+	dbg_log			=> ts_dbg_log,
 	dbg_pos			=> ts_dbg_pos,
 	dbg_count		=> ts_dbg_count
 );
 
-TS_DBG <= '0' & ts_test_res & ts_test_show & sd_cal_pass & port_7ffd_reg & ts_dbg_count & ts_dbg_pos & ts_dbg_st & ts_busy & ts_freeze & ts_cpu_rst & cpu_bound;
+TS_DBG <= "0000000" & ts_dbg_log & ts_dbg_t0 & ts_test_res & ts_test_show & sd_cal_pass & port_7ffd_reg & ts_dbg_count & ts_dbg_pos & ts_dbg_st & ts_busy & ts_freeze & ts_cpu_rst & cpu_bound;
 TS_REG <= cpu_reg;
 
 -- the SDRAM of the board (32 MB): the snapshots, in clk_bus
@@ -794,6 +805,9 @@ port map (
 	req				=> sd_req,
 	we					=> sd_we,
 	addr				=> sd_addr,
+	bwr				=> sd_bwr,
+	bsel				=> sd_bsel,
+	bdata				=> sd_bdata,
 	start				=> sd_start,
 	wdata				=> sd_wdata,
 	wr_next			=> sd_wr_next,

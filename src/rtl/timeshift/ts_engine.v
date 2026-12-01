@@ -1,10 +1,15 @@
 // ts_engine: the timeshift of the Pentagon 128 core. Snapshots of the machine (RAM pages 0..7, the CPU, the ports,
 // the AY) in a ring of slots in the SDRAM, taken every PERIOD (OSD) and stepped through with F9 / F10.
 //
-// A snapshot is taken with the CPU frozen at an instruction boundary (BOUND of T80, its clock enable held low:
-// freeze): its state is then all on REG. Automatic snapshots wait for a boundary early in the frame (after the INT
-// pulse, frame position < WINDOW), so the ~5 ms freeze of the copy never covers an INT; the CPU just runs ~5 ms
-// later in that frame. A restore holds the CPU in reset while the slot is copied back, loads the registers (DIRSet)
+// The moment of a snapshot (T0) is an instruction boundary of the CPU (BOUND of T80): its state is then all on REG.
+// An automatic snapshot does not stop the CPU: at T0 (a clock between two T states) the CPU, port and AY state is
+// latched (ctx_snap) and the RAM is copied while the CPU runs on. Every CPU write to RAM pages 0..7 until the copy
+// has read the last byte is logged with the byte it overwrites (the undo log: the old byte is read from the SRAM
+// in a free clock between WR_n going low and the write itself, ~7 clocks later); after the copy the log is played
+// back newest first into the slot (byte writes to the SDRAM), so every byte ends up as it was at T0. A log
+// overflow (more than LOG_N writes during the ~6 ms copy) drops the snapshot.
+// F9 ("now" before a restore) and the self-test freeze the CPU at the boundary instead (freeze: its clock enable
+// held low), they restore right after. A restore holds the CPU in reset while the slot is copied back, loads the registers (DIRSet)
 // and the ports, and lets the CPU run again at the frame position of the snapshot: the first T state (T0 of the
 // reset) at position pf - 1, so the program sees the same INT timing as when the snapshot was taken.
 //
@@ -39,7 +44,8 @@ module ts_engine #(
 	parameter FRAME_T = 71680,   // T states a frame (Pentagon 50 Hz)
 	parameter WINDOW  = 8192,    // automatic snapshots: frozen before this frame position
 	parameter SLOTS   = 254,     // ring slots (0 .. SLOTS - 1); slot SLOTS: the self-test
-	parameter SIM_PERIOD = 0     // > 0: the period in frames (simulation), not from the OSD
+	parameter SIM_PERIOD = 0,    // > 0: the period in frames (simulation), not from the OSD
+	parameter LOG_N   = 8192     // undo log entries (block RAM: LOG_N x 25 bits)
 ) (
 	input  wire         clk,
 	input  wire         rst,                 // power-on, the loader: the ring is empty
@@ -53,6 +59,9 @@ module ts_engine #(
 	output wire [228:0] cpu_dir,
 	input  wire         cpu_bound,
 	input  wire [228:0] cpu_reg,
+	input  wire         cpu_mreq_n,          // the CPU bus: its writes are logged during a copy
+	input  wire         cpu_wr_n,
+	input  wire [15:0]  cpu_a,
 	input  wire         int_n,               // the INT of the video
 
 	// the state of the machine for a snapshot, its loading
@@ -75,16 +84,16 @@ module ts_engine #(
 
 	// OSD
 	input  wire         ts_on,               // automatic snapshots
-	input  wire [2:0]   ts_period,           // 1 2 5 10 30 60 s
+	input  wire [2:0]   ts_period,           // 0.2 0.5 1 2 5 10 30 60 s
 	input  wire         key_back,            // F9 (OSD trigger)
 	input  wire         key_fwd,             // F10
 	input  wire         pause,
 
 	// the SRAM (memory.vhd DMA)
-	output reg          dma_req,
-	output reg          dma_we,
-	output reg  [16:0]  dma_a,
-	output reg  [7:0]   dma_d,
+	output wire         dma_req,
+	output wire         dma_we,
+	output wire [16:0]  dma_a,
+	output wire [7:0]   dma_d,
 	input  wire         dma_ack,
 	input  wire [7:0]   dma_q,
 
@@ -94,6 +103,9 @@ module ts_engine #(
 	output reg          sd_req,
 	output reg          sd_we,
 	output wire [23:0]  sd_addr,
+	output wire         sd_bwr,              // a byte write (the undo log)
+	output wire         sd_bsel,
+	output wire [7:0]   sd_bdata,
 	input  wire         sd_start,
 	output wire [15:0]  sd_wdata,
 	input  wire         sd_wr_next,
@@ -104,6 +116,8 @@ module ts_engine #(
 	output reg  [1:0]   test_res,            // self-test (F10 in a live machine): bit 0 RAM, bit 1 header differ
 	output wire         test_show,           // the result is to be shown (~2 s)
 	output wire [3:0]   dbg_st,
+	output reg          dbg_t0,              // the clock of T0 of an automatic snapshot (simulation)
+	output wire [12:0]  dbg_log,             // undo log entries of the last snapshot
 	output wire [7:0]   dbg_pos,
 	output wire [7:0]   dbg_count
 );
@@ -118,11 +132,13 @@ module ts_engine #(
 	reg [11:0] period_f;
 
 	always @* case (ts_period)
-		3'd0: period_f = 12'd50;
-		3'd1: period_f = 12'd100;
-		3'd2: period_f = 12'd250;
-		3'd3: period_f = 12'd500;
-		3'd4: period_f = 12'd1500;
+		3'd0: period_f = 12'd10;
+		3'd1: period_f = 12'd25;
+		3'd2: period_f = 12'd50;
+		3'd3: period_f = 12'd100;
+		3'd4: period_f = 12'd250;
+		3'd5: period_f = 12'd500;
+		3'd6: period_f = 12'd1500;
 		default: period_f = 12'd3000;
 	endcase
 	wire [11:0] period_x = (SIM_PERIOD != 0) ? SIM_PERIOD : period_f;
@@ -146,7 +162,8 @@ module ts_engine #(
 
 	// ------------------------------------------------------------------------------------ main FSM
 	localparam [3:0] S_RESET = 4'd0, S_IDLE = 4'd1, S_FRZ = 4'd2, S_PF = 4'd3, S_START = 4'd4, S_SAVE = 4'd5,
-	                 S_LOAD = 4'd6, S_APPLY = 4'd7, S_REL = 4'd8, S_DONE = 4'd9, S_VERIFY = 4'd10;
+	                 S_LOAD = 4'd6, S_APPLY = 4'd7, S_REL = 4'd8, S_DONE = 4'd9, S_VERIFY = 4'd10, S_UNDO = 4'd11,
+	                 S_FIN = 4'd12;
 	localparam [2:0] OP_PAUSE = 3'd0, OP_AUTO = 3'd1, OP_BACK = 3'd2, OP_FWD = 3'd3, OP_TEST = 3'd4;
 	localparam [7:0] TEST_SLOT = SLOTS;
 
@@ -168,8 +185,41 @@ module ts_engine #(
 	assign test_show = (show_f != 7'd0);
 	assign dbg_st = st;
 
-	// the live state as the header
-	wire [511:0] ctx_live = {16'h5354, 79'd0, pf, ay_regs, ay_addr, 7'd0, sd_cs_n, pe3, pfe, p7ffd, 3'd0, cpu_reg};
+	// the live state as the header, latched at T0 (ctx_snap; pf is put in when known)
+	wire [511:0] ctx_live = {16'h5354, 79'd0, 17'd0, ay_regs, ay_addr, 7'd0, sd_cs_n, pe3, pfe, p7ffd, 3'd0, cpu_reg};
+	reg  [511:0] ctx_snap;
+	wire [511:0] ctx_hdr = {ctx_snap[511:417], pf, ctx_snap[399:0]};
+
+	// ------------------------------------------------------------------------------------ the undo log
+	reg [24:0]  logm [0:LOG_N-1];            // {byte address in pages 0..7 (17 bits), the old byte}
+	reg [24:0]  logq;
+	reg [12:0]  lw;                          // entries
+	reg [12:0]  lr;                          // the entry being played back
+	reg         log_on, log_ovf;
+	reg         u_sel;                       // the DMA port reads the old byte of a CPU write this clock
+	reg [16:0]  u_a;
+	reg         wr_seen;
+	reg [1:0]   up;                          // play back step
+	wire [2:0]  cpu_page = (cpu_a[15:14] == 2'b01) ? 3'd5 : (cpu_a[15:14] == 2'b10) ? 3'd2 : p7ffd[2:0];
+	wire        cpu_ramwr = !cpu_mreq_n && !cpu_wr_n && (cpu_a[15:14] != 2'b00);
+	reg [12:0]  lw_last;                     // entries of the last snapshot (simulation)
+	assign dbg_log = lw_last;
+
+	// the copy side of the DMA port (c_*) and the undo reads (u_sel) on it
+	reg         c_req, c_we;
+	reg  [16:0] c_a;
+	reg  [7:0]  c_d;
+	assign dma_req = u_sel | c_req;
+	assign dma_we  = u_sel ? 1'b0 : c_we;
+	assign dma_a   = u_sel ? u_a : c_a;
+	assign dma_d   = c_d;
+	wire        c_ack = dma_ack & !u_sel;
+
+	always @(posedge clk) begin
+		if (u_sel && dma_ack && log_on && !log_ovf)
+			logm[lw] <= {u_a, dma_q};
+		logq <= logm[lr];
+	end
 
 	assign cpu_dir    = ctx_reg[228:0];
 	assign ld_7ffd    = ctx_reg[239:232];
@@ -202,14 +252,18 @@ module ts_engine #(
 	reg [7:0]  lo;
 
 	wire [13:0] bi_ram = bi - 14'd4;
-	assign sd_addr = (bi < 14'd4) ? {8'hFF, 3'b000, slot, bi[1:0], 3'b000} :   // header: #FF0000 + s * 32
+	assign sd_addr = (st == S_UNDO) ? {slot, logq[24:9]} :                         // a logged byte (its word)
+	                 (bi < 14'd4) ? {8'hFF, 3'b000, slot, bi[1:0], 3'b000} :   // header: #FF0000 + s * 32
 	                                {slot, bi_ram[12:0], 3'b000};
+	assign sd_bwr = (st == S_UNDO);
+	assign sd_bsel = logq[8];
+	assign sd_bdata = logq[7:0];
 	assign sd_wdata = fhead;
 	wire [16:0] wi_ram = wi - 17'd32;
 	wire [16:0] wi_ram1 = wi - 17'd31;      // of the next word
 	wire        sram_side_done = (wi == 17'd65568);
 	wire        sdram_side_done = (bi == 14'd8196) && (bwords == 4'd0);
-	wire [15:0] ctx_word = ctx_live[{wi[4:0], 4'b0000} +: 16];
+	wire [15:0] ctx_word = ctx_hdr[{wi[4:0], 4'b0000} +: 16];
 
 	// ------------------------------------------------------------------------------------ restore release time
 	wire [16:0] rel_calc = (ctx_pf >= 17'd2) ? ctx_pf - 17'd2 : ctx_pf + FRAME17 - 17'd2;
@@ -252,13 +306,32 @@ module ts_engine #(
 		push        <= 1'b0;
 		ld_ports    <= 1'b0;
 		cpu_dirset  <= 1'b0;
+		dbg_t0      <= 1'b0;
+
+		// the undo log: a CPU write to RAM (WR_n low a T state before the write clock) -> read its old byte
+		if (!cpu_ramwr)
+			wr_seen <= 1'b0;
+		if (log_on && cpu_ramwr && !wr_seen) begin
+			wr_seen <= 1'b1;
+			u_sel <= 1'b1;
+			u_a <= {cpu_page, cpu_a[13:0]};
+		end
+		if (u_sel && dma_ack) begin
+			u_sel <= 1'b0;
+			if (lw == LOG_N - 1)
+				log_ovf <= 1'b1;
+			else if (log_on && !log_ovf)
+				lw <= lw + 1'b1;
+		end
 
 		if (rst) begin
 			st <= S_RESET;
 			freeze <= 1'b0;
 			cpu_rst <= 1'b0;
 			ay_own <= 1'b0;
-			dma_req <= 1'b0;
+			c_req <= 1'b0;
+			u_sel <= 1'b0;
+			log_on <= 1'b0;
 			sd_req <= 1'b0;
 			empty <= 1'b1;
 			live <= 1'b1;
@@ -275,7 +348,9 @@ module ts_engine #(
 			freeze <= 1'b0;
 			cpu_rst <= 1'b0;
 			ay_own <= 1'b0;
-			dma_req <= 1'b0;
+			c_req <= 1'b0;
+			u_sel <= 1'b0;
+			log_on <= 1'b0;
 			sd_req <= 1'b0;
 			live <= 1'b1;
 			rel_pending <= 1'b0;
@@ -315,8 +390,8 @@ module ts_engine #(
 				end else begin
 					due <= 1'b0;
 					op <= OP_AUTO;
-					win <= 1'b1;
-					st <= freeze ? S_START : S_FRZ;
+					win <= 1'b0;
+					st <= S_FRZ;
 				end
 			end else if (pause && !freeze) begin
 				op <= OP_PAUSE;
@@ -330,15 +405,24 @@ module ts_engine #(
 			end
 
 		S_FRZ:
-			// freeze in a clock between two T states, at a boundary, not with DivMMC paged in
+			// T0: a clock between two T states, at a boundary, not with DivMMC paged in. An automatic snapshot
+			// latches the state and starts the undo log, the CPU runs on; the others freeze the CPU here.
 			if (!ena_cpu && cpu_bound && !div_mapped && (!win || (int_n && tcnt < WINDOW))) begin
-				freeze <= 1'b1;
+				if (op == OP_AUTO) begin
+					ctx_snap <= ctx_live;
+					log_on <= 1'b1;
+					log_ovf <= 1'b0;
+					lw <= 13'd0;
+					wr_seen <= 1'b0;
+					dbg_t0 <= 1'b1;
+				end else
+					freeze <= 1'b1;
 				st <= S_PF;
 			end else if (op == OP_PAUSE && !pause)
 				st <= S_IDLE;
 
 		S_PF:
-			// the first T state held: the frame position of the CPU state
+			// the first T state after T0 (held, or run by an automatic snapshot): the frame position of the state
 			if (ena_cpu) begin
 				pf <= tcnt;
 				st <= (op == OP_PAUSE) ? S_IDLE : S_START;
@@ -346,7 +430,13 @@ module ts_engine #(
 
 		S_START: begin
 			rp <= 6'd0; wp <= 6'd0; bi <= 14'd0; bwords <= 4'd0; wi <= 17'd0; hb <= 1'b0;
-			dma_req <= 1'b0;
+			c_req <= 1'b0;
+			if (op != OP_AUTO) begin
+				// the CPU is frozen: the state now is T0, nothing to log
+				ctx_snap <= ctx_live;
+				lw <= 13'd0;
+				log_ovf <= 1'b0;
+			end
 			if (op == OP_TEST) begin
 				job_we <= 1'b1;
 				slot <= TEST_SLOT;
@@ -374,25 +464,25 @@ module ts_engine #(
 					wi <= wi + 1'b1;
 				end
 			end else if (!sram_side_done) begin
-				if (!dma_req) begin
+				if (!c_req) begin
 					if (fcount_p <= 6'd30) begin
-						dma_req <= 1'b1;
-						dma_we <= 1'b0;
-						dma_a <= {wi_ram[15:0], 1'b0};
+						c_req <= 1'b1;
+						c_we <= 1'b0;
+						c_a <= {wi_ram[15:0], 1'b0};
 						hb <= 1'b0;
 					end
-				end else if (dma_ack) begin
+				end else if (c_ack) begin
 					if (!hb) begin
 						lo <= dma_q;
 						hb <= 1'b1;
-						dma_a <= {wi_ram[15:0], 1'b1};
+						c_a <= {wi_ram[15:0], 1'b1};
 					end else begin
 						push <= 1'b1;
 						push_d <= {dma_q, lo};
 						hb <= 1'b0;
 						wi <= wi + 1'b1;
-						dma_a <= {wi_ram1[15:0], 1'b0};
-						dma_req <= (fcount_p <= 6'd29) && (wi != 17'd65567);
+						c_a <= {wi_ram1[15:0], 1'b0};
+						c_req <= (fcount_p <= 6'd29) && (wi != 17'd65567);
 					end
 				end
 			end
@@ -410,35 +500,67 @@ module ts_engine #(
 				// start comes in the clock of the first word (ACT): 8 - 1 left then
 				bwords <= (sd_req && sd_start) ? 4'd7 : bwords - 1'b1;
 			end
-			if (sram_side_done && sdram_side_done && !sd_req && sd_idle && op == OP_TEST) begin
-				// the test slot is in: read it back
-				rp <= 6'd0; wp <= 6'd0; bi <= 14'd0; bwords <= 4'd0; wi <= 17'd0; hb <= 1'b0;
-				test_res <= 2'b00;
-				st <= S_VERIFY;
-			end else if (sram_side_done && sdram_side_done && !sd_req && sd_idle) begin
-				// the slot is in: the ring
-				if (empty) begin
-					oldest <= slot;
-					empty <= 1'b0;
-				end else if (slot == oldest)
-					oldest <= inc(oldest);
-				newest <= slot;
-				pos <= slot;
-				fcnt <= 12'd0;
-				if (op == OP_BACK) begin
-					// "now" saved: restore the one before it
-					live <= 1'b0;
-					rp <= 6'd0; wp <= 6'd0; bi <= 14'd0; bwords <= 4'd0; wi <= 17'd0; hb <= 1'b0;
-					job_we <= 1'b0;
-					slot <= ld_slot;
-					cpu_rst <= 1'b1;
-					st <= S_LOAD;
-				end else begin
-					live <= 1'b1;
-					st <= S_DONE;
-				end
+			if (sram_side_done)
+				log_on <= 1'b0;                    // the copy has read every byte: later writes do not matter
+			if (sram_side_done && sdram_side_done && !sd_req && sd_idle && !u_sel) begin
+				lr <= lw - 1'b1;
+				lw_last <= lw;
+				up <= 2'd0;
+				st <= S_UNDO;
 			end
 		end
+
+		S_UNDO:
+			// the undo log played back newest first: entry lr (logq a clock after lr is set), a byte write each
+			if (lw == 13'd0 || log_ovf) begin
+				if (op == OP_TEST) begin
+					rp <= 6'd0; wp <= 6'd0; bi <= 14'd0; bwords <= 4'd0; wi <= 17'd0; hb <= 1'b0;
+					test_res <= 2'b00;
+					st <= S_VERIFY;
+				end else
+					st <= S_FIN;
+			end else case (up)
+				2'd0: up <= 2'd1;                                  // logq <= logm[lr]
+				2'd1: begin sd_req <= 1'b1; sd_we <= 1'b1; up <= 2'd2; end
+				default:
+					if (sd_start) begin
+						sd_req <= 1'b0;
+						up <= 2'd0;
+						if (lr == 13'd0)
+							lw <= 13'd0;                           // done (the next clock leaves)
+						else
+							lr <= lr - 1'b1;
+					end
+			endcase
+
+		S_FIN:
+			// the slot is complete (a burst may still be in the SDRAM: the next job waits for sd_idle)
+			if (sd_idle) begin
+				if (log_ovf)
+					st <= S_DONE;                      // too many writes during the copy: no snapshot
+				else begin
+					if (empty) begin
+						oldest <= slot;
+						empty <= 1'b0;
+					end else if (slot == oldest)
+						oldest <= inc(oldest);
+					newest <= slot;
+					pos <= slot;
+					fcnt <= 12'd0;
+					if (op == OP_BACK) begin
+						// "now" saved: restore the one before it
+						live <= 1'b0;
+						rp <= 6'd0; wp <= 6'd0; bi <= 14'd0; bwords <= 4'd0; wi <= 17'd0; hb <= 1'b0;
+						job_we <= 1'b0;
+						slot <= ld_slot;
+						cpu_rst <= 1'b1;
+						st <= S_LOAD;
+					end else begin
+						live <= 1'b1;
+						st <= S_DONE;
+					end
+				end
+			end
 
 		S_VERIFY: begin
 			// the test slot read back and compared: the header with the live state (the CPU is still frozen),
@@ -464,32 +586,32 @@ module ts_engine #(
 					wi <= wi + 1'b1;
 				end
 			end else if (!sram_side_done) begin
-				if (!dma_req) begin
+				if (!c_req) begin
 					if (fcount != 6'd0) begin
-						dma_req <= 1'b1;
-						dma_we <= 1'b0;
-						dma_a <= {wi_ram[15:0], 1'b0};
+						c_req <= 1'b1;
+						c_we <= 1'b0;
+						c_a <= {wi_ram[15:0], 1'b0};
 						hb <= 1'b0;
 					end
-				end else if (dma_ack) begin
+				end else if (c_ack) begin
 					if (!hb) begin
 						lo <= dma_q;
 						hb <= 1'b1;
-						dma_a <= {wi_ram[15:0], 1'b1};
+						c_a <= {wi_ram[15:0], 1'b1};
 					end else begin
 						if ({dma_q, lo} != fhead)
 							test_res[0] <= 1'b1;
 						hb <= 1'b0;
 						rp <= rp + 1'b1;
 						wi <= wi + 1'b1;
-						dma_a <= {wi_ram1[15:0], 1'b0};
-						dma_req <= (fcount >= 6'd2) && (wi != 17'd65567);
+						c_a <= {wi_ram1[15:0], 1'b0};
+						c_req <= (fcount >= 6'd2) && (wi != 17'd65567);
 					end
 				end
 			end
 			if (sram_side_done && sdram_side_done && !sd_req) begin
 				// then restore it, as F9 would
-				dma_req <= 1'b0;
+				c_req <= 1'b0;
 				rp <= 6'd0; wp <= 6'd0; bi <= 14'd0; bwords <= 4'd0; wi <= 17'd0; hb <= 1'b0;
 				job_we <= 1'b0;
 				cpu_rst <= 1'b1;
@@ -522,31 +644,31 @@ module ts_engine #(
 					wi <= wi + 1'b1;
 				end
 			end else if (!sram_side_done) begin
-				if (!dma_req) begin
+				if (!c_req) begin
 					if (fcount != 6'd0) begin
-						dma_req <= 1'b1;
-						dma_we <= 1'b1;
-						dma_a <= {wi_ram[15:0], 1'b0};
-						dma_d <= fhead[7:0];
+						c_req <= 1'b1;
+						c_we <= 1'b1;
+						c_a <= {wi_ram[15:0], 1'b0};
+						c_d <= fhead[7:0];
 						hb <= 1'b0;
 					end
-				end else if (dma_ack) begin
+				end else if (c_ack) begin
 					if (!hb) begin
 						hb <= 1'b1;
-						dma_a <= {wi_ram[15:0], 1'b1};
-						dma_d <= fhead[15:8];
+						c_a <= {wi_ram[15:0], 1'b1};
+						c_d <= fhead[15:8];
 					end else begin
 						hb <= 1'b0;
 						rp <= rp + 1'b1;
 						wi <= wi + 1'b1;
-						dma_a <= {wi_ram1[15:0], 1'b0};
-						dma_d <= fnext[7:0];
-						dma_req <= (fcount >= 6'd2) && (wi != 17'd65567);
+						c_a <= {wi_ram1[15:0], 1'b0};
+						c_d <= fnext[7:0];
+						c_req <= (fcount >= 6'd2) && (wi != 17'd65567);
 					end
 				end
 			end
 			if (sram_side_done && sdram_side_done && !sd_req) begin
-				dma_req <= 1'b0;
+				c_req <= 1'b0;
 				if (op != OP_TEST) begin
 					pos <= slot;
 					live <= 1'b0;
