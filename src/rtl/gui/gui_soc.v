@@ -12,7 +12,8 @@
 //     10 R  KBD0: { key 3, key 2, key 1, modifiers }   14 R  KBD1: { 0, key 6, key 5, key 4 } (USB boot report)
 //     18 R  BORDER: the border colour of the machine (bits 2..0: G R B)
 //     1C R  OSD: the OSD switches of the GUI (bit 0: Timeline always)
-//     20 R  TS0: { pos, newest, oldest, 0, held, busy, on, live, empty }  (bits 31..24, 23..16, 15..8, 4..0)
+//     20 R  TS0: { pos, newest, oldest, 0, idle, held, busy, on, live, empty }  (bits 31..24, 23..16, 15..8, 5..0;
+//           idle: the automatic snapshots stopped by "Idle stop")
 //     24 R  TS1: { 0, last snapshot slot, snapshots done (8-bit counter) }
 //     30 W  CMD: bit 8 = restore slot [7:0] (goto), bit 9 = resume (end the hold of F9 / F10 now)
 //     34 RW CTRL: bit 0 overlay on, bit 1 keyboard captured (no keys to the Spectrum), bit 2 hold the CPU of
@@ -59,6 +60,7 @@ module gui_soc #(
 	input  wire        ts_on,
 	input  wire        ts_busy,
 	input  wire        ts_held,
+	input  wire        ts_idle,
 	input  wire [7:0]  ts_snap_cnt,
 	input  wire [7:0]  ts_snap_slot,
 	output reg         ts_goto,
@@ -166,7 +168,7 @@ module gui_soc #(
 			6'h05: io_q <= {8'd0, kbd[55:32]};
 			6'h06: io_q <= {29'd0, border};
 			6'h07: io_q <= {24'd0, osd};
-			6'h08: io_q <= {ts_pos, ts_newest, ts_oldest, 3'd0, ts_held, ts_busy, ts_on, ts_live, ts_empty};
+			6'h08: io_q <= {ts_pos, ts_newest, ts_oldest, 2'd0, ts_idle, ts_held, ts_busy, ts_on, ts_live, ts_empty};
 			6'h09: io_q <= {16'd0, ts_snap_slot, ts_snap_cnt};
 			6'h0D: io_q <= {24'd0, ctrl};
 			6'h0E: io_q <= {9'd0, ovl_h, 7'd0, ovl_y};

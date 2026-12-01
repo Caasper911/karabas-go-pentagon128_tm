@@ -71,7 +71,8 @@
 - [x] Win+← / Win+→ вместо F9 / F10; меню OSD по страницам (главная, Timeshift, Machine); DivMMC всегда включён (26120108)
 - [x] Меню: Back / Forward наверху главной, NMI под Reset, PSG Mix ниже, страница Rewind (Rewind, Period, Timeline
       always); Pause on rewind убран — всегда включён; страница Machine убрана (26120109)
-- [ ] 26120109 на плате
+- [x] Idle stop (30 снимков без ввода — стоп, первый ввод — снимок сразу); меню «Rewind setup» после Forward (26120110)
+- [ ] 26120110 на плате
 
 ## Дальше
 

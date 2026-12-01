@@ -230,7 +230,7 @@ static void draw(uint32_t ts0, int border, int marker)
 			for (int y = TL_Y - 2; y <= TL_Y; y++)
 				put(1 + s, y, quiet);
 		}
-		if (count)
+		if (count && !(ts0 & TS0_IDLE))          /* stopped by "Idle stop": no bar of the place written */
 			for (int y = TL_Y - 6; y <= TL_Y + 2; y++)
 				put(1 + newest, y, quiet);
 		show();
@@ -371,7 +371,7 @@ int main(void)
 		int visible = open || (always && !(ts0 & TS0_EMPTY));
 		R_CTRL = (visible ? CTRL_WIN : 0) | (open ? CTRL_KCAP | CTRL_HOLD : 0);
 		/* drawn again when something on it changes (not the busy bit: a restore is drawn when done) */
-		uint32_t sig = (ts0 & ~(uint32_t)TS0_BUSY) ^ ((uint32_t)border << 5) ^ ((uint32_t)open << 7);
+		uint32_t sig = (ts0 & ~(uint32_t)TS0_BUSY) ^ ((uint32_t)border << 6) ^ ((uint32_t)open << 9);
 		if (visible && (sig != drawn || shown != open)) {
 			if (!(ts0 & TS0_BUSY)) {
 				draw(ts0, border, open);

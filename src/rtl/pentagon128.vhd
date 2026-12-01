@@ -199,6 +199,8 @@ signal cpu_cen, cpu_bound : std_logic;
 signal cpu_reg, ts_dir : std_logic_vector(228 downto 0);
 signal ts_freeze, ts_cpu_rst, ts_dirset : std_logic;
 signal ts_on, ts_back, ts_fwd, ts_rw_pause, ts_hold : std_logic;
+signal ts_idle_stop, ts_activity, ts_idle : std_logic;
+signal kbd_r : std_logic_vector(55 downto 0) := (others => '0');
 signal ts_period : std_logic_vector(2 downto 0);
 signal ts_ld_ports, ts_ld_sd_cs_n : std_logic;
 signal ts_ld_7ffd, ts_ld_fe, ts_ld_e3 : std_logic_vector(7 downto 0);
@@ -499,8 +501,8 @@ begin
 end process;
 
 -- OSD switches (core.json, the items on pages): 0 PSG Mix, 1 (not used: DivMMC was), 2 Pause, 3 NMI, 4 Reset,
--- 5 Rewind (the automatic snapshots), 6 Period, 7 Back (Win + Left), 8 Forward (Win + Right), 9 (not used: Pause on
--- rewind was, always on now), 10 Timeline always
+-- 5 Rewind (the automatic snapshots), 6 Period, 7 Back (Win + Left), 8 Forward (Win + Right), 9 Idle stop (was
+-- Pause on rewind: always on now), 10 Timeline always
 kb_psg_type <= '1' when sw_regs(2 downto 0) >= "011" else '0';
 with sw_regs(2 downto 0) select kb_psg_mix <=
 	"00" when "000" | "011", -- ABC
@@ -514,6 +516,19 @@ ts_period <= sw_regs(6*8+2 downto 6*8) when SIM = 0 else "000";
 ts_back <= sw_regs(7*8) when SIM = 0 else SIM_BACK;
 ts_fwd <= sw_regs(8*8) when SIM = 0 else SIM_FWD;
 ts_rw_pause <= '1' when SIM = 0 else SIM_RWP;   -- "Pause on rewind" is always on (no OSD item any more)
+ts_idle_stop <= sw_regs(9*8) when SIM = 0 else '0';
+
+-- activity for "Idle stop": a change of the keyboard report, a mouse report
+process (clk_bus_i)
+begin
+	if rising_edge(clk_bus_i) then
+		kbd_r <= kbd;
+		ts_activity <= '0';
+		if kbd_r /= kbd or ms_wr = '1' then
+			ts_activity <= '1';
+		end if;
+	end if;
+end process;
 gui_osd <= "0000000" & sw_regs(10*8) when SIM = 0 else x"00";
 
 -- DivMMC is always on (simulation: off, no SD card, no esxDOS); OSD switch 1 is not used any more
@@ -774,6 +789,9 @@ port map (
 	key_fwd			=> ts_fwd,
 	pause				=> kb_pause,
 	rw_pause			=> ts_rw_pause,
+	idle_stop		=> ts_idle_stop,
+	activity			=> ts_activity,
+	idle				=> ts_idle,
 	hold				=> ts_hold,
 	gui_goto			=> gui_goto,
 	gui_slot			=> gui_slot,
@@ -881,6 +899,7 @@ port map (
 	ts_on				=> ts_on,
 	ts_busy			=> ts_busy,
 	ts_held			=> ts_hold,
+	ts_idle			=> ts_idle,
 	ts_snap_cnt		=> snap_cnt,
 	ts_snap_slot	=> snap_slot,
 	ts_goto			=> gui_goto,

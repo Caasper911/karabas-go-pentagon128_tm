@@ -30,7 +30,9 @@
 //   GUI goto slot s:    restore s (live: "now" saved to pos + 1 first, as F9)
 //   F10, live:          the self-test: save to slot SLOTS (not in the ring), read it back and compare with the
 //                       SRAM and the live state (test_res), restore it; the top shows test_res on the border
-// After a snapshot or a restore the timer starts again. Pause (OSD) freezes the CPU at a boundary too: F9 / F10
+// After a snapshot or a restore the timer starts again. "Idle stop": after IDLE_N automatic snapshots without
+// keyboard / mouse input no more are taken (the history before stays); the first input takes one at once.
+// Pause (OSD) freezes the CPU at a boundary too: F9 / F10
 // work in the pause (the screen shows the restored RAM), the CPU runs again when the pause is off.
 //
 // ctx (the header of a snapshot, 512 bits):
@@ -46,7 +48,8 @@ module ts_engine #(
 	parameter WINDOW  = 8192,    // automatic snapshots: frozen before this frame position
 	parameter SLOTS   = 254,     // ring slots (0 .. SLOTS - 1); slot SLOTS: the self-test
 	parameter SIM_PERIOD = 0,    // > 0: the period in frames (simulation), not from the OSD
-	parameter LOG_N   = 8192     // undo log entries (block RAM: LOG_N x 25 bits)
+	parameter LOG_N   = 8192,    // undo log entries (block RAM: LOG_N x 25 bits)
+	parameter IDLE_N  = 30       // "Idle stop": automatic snapshots without input before they stop (~12 % of the ring)
 ) (
 	input  wire         clk,
 	input  wire         rst,                 // power-on, the loader: the ring is empty
@@ -89,6 +92,9 @@ module ts_engine #(
 	input  wire         key_back,            // F9 (OSD trigger)
 	input  wire         key_fwd,             // F10
 	input  wire         pause,
+	input  wire         idle_stop,           // OSD "Idle stop": no automatic snapshots after IDLE_N of them without input
+	input  wire         activity,            // a clock: keyboard / mouse input
+	output wire         idle,                // the automatic snapshots are stopped (no input)
 	input  wire         rw_pause,            // OSD "Pause on rewind": hold the CPU while F9 / F10 are being pressed
 	output wire         hold,                // the CPU is held by the pause, rw_pause or the GUI (mute the sound)
 
@@ -145,6 +151,8 @@ module ts_engine #(
 	reg [11:0] fcnt;                         // frames since the last snapshot / restore
 	reg        due;
 	reg [11:0] period_f;
+	reg [5:0]  idle_n;                       // automatic snapshots since the last input
+	assign idle = idle_stop && (idle_n >= IDLE_N);
 
 	always @* case (ts_period)
 		3'd0: period_f = 12'd10;
@@ -335,10 +343,15 @@ module ts_engine #(
 		// timer: frames with the CPU running
 		if (int_r && !int_n && !freeze && !mreset && ts_on) begin
 			if (fcnt + 1'b1 >= period_x) begin
-				due  <= 1'b1;
+				due  <= !idle;                   // "Idle stop": none while no input came
 				fcnt <= 12'd0;
 			end else
 				fcnt <= fcnt + 1'b1;
+		end
+		if (activity) begin
+			if (idle && ts_on)
+				due <= 1'b1;                     // back from a stop: the state of this moment at once
+			idle_n <= 6'd0;
 		end
 		if (!ts_on)
 			due <= 1'b0;
@@ -380,6 +393,7 @@ module ts_engine #(
 			goto_p <= 1'b0;
 			snap_cnt <= 8'd0;
 			snap_slot <= 8'd0;
+			idle_n <= 6'd0;
 			rel_pending <= 1'b0;
 			int_start <= 1'b0;
 			tcnt <= 17'd0;
@@ -602,6 +616,8 @@ module ts_engine #(
 					fcnt <= 12'd0;
 					snap_cnt <= snap_cnt + 1'b1;
 					snap_slot <= slot;
+					if (op == OP_AUTO && idle_n != 6'h3F && !activity)
+						idle_n <= idle_n + 1'b1;
 					if (op == OP_BACK || op == OP_GOTO) begin
 						// "now" saved: restore the one before it
 						live <= 1'b0;
