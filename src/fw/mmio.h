@@ -12,6 +12,7 @@
 #define R_KBD0    REG(0x10)   /* { key 3, key 2, key 1, modifiers } */
 #define R_KBD1    REG(0x14)   /* { 0, key 6, key 5, key 4 } */
 #define R_BORDER  REG(0x18)   /* the border colour of the machine: bits 2..0 G R B */
+#define R_OSD     REG(0x1C)   /* OSD switches: bit 0 Timeline always */
 #define R_TS0     REG(0x20)   /* { pos, newest, oldest, 0, held, busy, on, live, empty } */
 #define R_TS1     REG(0x24)   /* { 0, last snapshot slot, snapshots done } */
 #define R_CMD     REG(0x30)   /* W: bit 8 goto slot [7:0], bit 9 resume */

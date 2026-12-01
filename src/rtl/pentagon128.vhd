@@ -156,7 +156,8 @@ signal lvl : std_logic_vector(2 downto 0);
 -- MCU
 signal mcu_busy, mcu_hold : std_logic;
 signal zero128 : std_logic_vector(127 downto 0) := (others => '0');
-signal sw_regs : std_logic_vector(10*8-1 downto 0);
+signal sw_regs : std_logic_vector(11*8-1 downto 0);
+signal gui_osd : std_logic_vector(7 downto 0);
 signal kbd, kbd_f, kbd_mcu : std_logic_vector(55 downto 0);
 signal btns : std_logic_vector(5 downto 0);
 signal ms_x8, ms_y8, ms_z8, ms_b8 : std_logic_vector(7 downto 0);
@@ -408,7 +409,7 @@ VMODE <= "0000";
 U5: entity work.kg_mcu2
 generic map(
 	CAPS => x"0000",
-	SW_N => 10,
+	SW_N => 11,
 	CS_FILTER => 3,
 	ENABLE_OSD => 1,
 	ENABLE_IMG => 0,
@@ -499,7 +500,7 @@ begin
 end process;
 
 -- OSD items (core.json): 0 PSG Mix, 1 DivMMC, 2 Pause, 3 NMI, 4 Reset, 5 Timeshift, 6 Period, 7 Back (F9),
--- 8 Forward (F10), 9 Pause on rewind
+-- 8 Forward (F10), 9 Pause on rewind, 10 Timeline always
 kb_psg_type <= '1' when sw_regs(2 downto 0) >= "011" else '0';
 with sw_regs(2 downto 0) select kb_psg_mix <=
 	"00" when "000" | "011", -- ABC
@@ -514,6 +515,7 @@ ts_period <= sw_regs(6*8+2 downto 6*8) when SIM = 0 else "000";
 ts_back <= sw_regs(7*8) when SIM = 0 else SIM_BACK;
 ts_fwd <= sw_regs(8*8) when SIM = 0 else SIM_FWD;
 ts_rw_pause <= sw_regs(9*8) when SIM = 0 else SIM_RWP;
+gui_osd <= "0000000" & sw_regs(10*8) when SIM = 0 else x"00";
 
 -- a reset when DivMMC is switched in the OSD
 process (clk_bus_i)
@@ -878,6 +880,7 @@ port map (
 	ovl_ix			=> gui_ix,
 	kbd				=> kbd,
 	border			=> port_xxfe_reg(2 downto 0),
+	osd				=> gui_osd,
 	int_n				=> vid_int_n,
 	ts_oldest		=> st_oldest,
 	ts_newest		=> st_newest,

@@ -1,34 +1,44 @@
 /* The GUI of the timeshift core (runs on the VexRiscv of gui_soc, rv32i).
  *
- * The timeline panel: when the machine is held after F9 / F10 (OSD "Pause on rewind") the panel opens in the
- * top border (256 x 32 points, 2 lines above the paper): a line of text (the snapshot number from the oldest /
- * the snapshots in the ring, the time it was taken by the RTC of the MCU) and the timeline (a point per slot,
- * the newest at the right end) with the marker of the current snapshot.
+ * The timeline panel in the top border (256 x 40 points, 2 lines above the paper):
+ *   line 1:   the number of the marked snapshot from the oldest / the snapshots in the ring, its date (mm.dd.yy) and
+ *             time (by the RTC of the MCU, taken when the snapshot was made)
+ *   timeline: a point per snapshot inside the dashed frame, the newest at the right end, a long tick every tenth
+ *             from the newest; 251 columns: older snapshots fall off the left end, the marker stops there (the number
+ *             still goes on down)
+ *   line 2:   LAST and the time of the newest snapshot
+ * Shown while the GUI is active (the machine held after F9 / F10 with "Pause on rewind"), or always with the OSD
+ * item "Timeline always" (then without the marker until F9 / F10: the machine runs, the keys are the Spectrum's).
+ * Active:
  *   Left / Right: the snapshot before / after (restored at once; held: repeats)   Up / Down: 10 back / forward
  *   Enter: run on from this one now       Esc: back to "now" (the newest) and run on
  *   3 s without a key (arrows, F9, F10): run on (as the hold of "Pause on rewind" does)
- * While the panel is open the keyboard is the GUI's (gui_soc kbd_capture) and the GUI holds the machine.
- * The times: taken at each snapshot event (TS1 counter) from the RTC (MC146818 layout: 0 s, 2 min, 4 h, B: bit 2 =
- * binary, else BCD).
+ *   the keyboard is the GUI's (gui_soc kbd_capture) and the GUI holds the machine
+ * The panel is drawn again only when something on it changes (a redraw takes ~1 frame).
+ * RTC: MC146818 layout (0 s, 2 min, 4 h, 7 day, 8 month, 9 year; B: bit 2 = binary else BCD, bit 1 = 24 h else
+ * 12 h with PM in bit 7 of the hours).
  */
 #include <stdint.h>
 #include "mmio.h"
 
-#define WIN_Y     286          /* the first line of the window: 320 - 32 - 2 (paper at 0, top border 256..319) */
-#define WIN_H     32
+#define WIN_H     40
+#define WIN_Y     (320 - WIN_H - 2)  /* the first line of the window (paper at 0, top border 256..319) */
 #define IDLE_F    150          /* 3 s */
 #define REP_FIRST 20           /* key repeat: first after 0.4 s, then every 3 frames */
 #define REP_NEXT  3
+#define XL        2            /* the timeline: columns XL..XR inside the frame */
+#define XR        252
+#define TL_Y      20           /* its base line */
 
 /* ------------------------------------------------------------------------------------------- the font */
 extern const uint8_t font[96][8];          /* src/roms/font.bin (font.S): ASCII 32..127 */
 
-/* ------------------------------------------------------------------------------------------- the panel */
+/* ------------------------------------------------------------------------------------------- drawing */
 static uint32_t pix[WIN_H][32];    /* the panel drawn here, then copied to the window */
 
 static void put(int x, int y, int c)
 {
-	if (x < 0 || x > 255 || y < 0 || y >= WIN_H) return;
+	if ((unsigned)x > 255u || (unsigned)y >= WIN_H) return;
 	uint32_t *w = &pix[y][x >> 3];
 	int sh = (x & 7) * 4;
 	*w = (*w & ~(0xFu << sh)) | ((uint32_t)c << sh);
@@ -54,14 +64,25 @@ static void text(int x, int y, const char *s, int c, int o)
 		}
 }
 
-
-
-static void fill(int c)
+/* inside the frame only (the marker at the left / right end of the timeline) */
+static void put_in(int x, int y, int c)
 {
-	uint32_t w = (uint32_t)c * 0x11111111u;
+	if (x >= 1 && x <= 254)
+		put(x, y, c);
+}
+
+static int len(const char *s)
+{
+	int n = 0;
+	while (s[n]) n++;
+	return n;
+}
+
+static void clear(void)
+{
 	for (int y = 0; y < WIN_H; y++)
 		for (int i = 0; i < 32; i++)
-			pix[y][i] = w;
+			pix[y][i] = 0;
 }
 
 static void show(void)
@@ -81,10 +102,11 @@ static void dec3(char *d, int v)
 	d[0] = '0' + h; d[1] = '0' + t; d[2] = '0' + v;
 }
 
-static void bcd2(char *d, uint8_t v)
+static char *bcd2(char *d, uint8_t v)
 {
 	d[0] = '0' + (v >> 4);
 	d[1] = '0' + (v & 15);
+	return d + 2;
 }
 
 /* ------------------------------------------------------------------------------------------- the ring */
@@ -102,8 +124,9 @@ static int ring_add(int s, int d)
 	return s;
 }
 
-/* the time of each slot: h, m, s in BCD, set when the snapshot is taken */
-static uint8_t t_h[SLOTS], t_m[SLOTS], t_s[SLOTS], t_ok[SLOTS];
+/* ------------------------------------------------------------------------------------------- the RTC */
+/* the date and time of each slot, BCD: set when the snapshot is taken */
+static uint8_t t_h[SLOTS], t_m[SLOTS], t_s[SLOTS], t_dd[SLOTS], t_mo[SLOTS], t_yy[SLOTS], t_ok[SLOTS];
 
 static uint8_t rtc(int r)
 {
@@ -121,26 +144,59 @@ static uint8_t to_bcd(uint8_t v)
 
 static uint8_t from_bcd(uint8_t v)
 {
-	return (uint8_t)((v >> 4) * 10 + (v & 15));     /* x * 10: shifts and adds for rv32i */
+	return (uint8_t)((v >> 4) * 10 + (v & 15));
 }
 
-/* register B: bit 2 = binary (else BCD), bit 1 = 24 h (else 12 h with PM in bit 7 of the hours) */
 static void stamp(int slot)
 {
 	uint8_t b = rtc(0x0B);
-	uint8_t s = rtc(0), m = rtc(2), h = rtc(4);
+	uint8_t s = rtc(0), m = rtc(2), h = rtc(4), dd = rtc(7), mo = rtc(8), yy = rtc(9);
 	uint8_t pm = h & 0x80;
 	h &= 0x7F;
-	if (!(b & 0x04)) { s = from_bcd(s); m = from_bcd(m); h = from_bcd(h); }
+	if (!(b & 0x04)) {
+		s = from_bcd(s); m = from_bcd(m); h = from_bcd(h);
+		dd = from_bcd(dd); mo = from_bcd(mo); yy = from_bcd(yy);
+	}
 	if (!(b & 0x02)) {
 		if (h == 12) h = 0;
 		if (pm) h += 12;
 	}
-	t_h[slot] = to_bcd(h); t_m[slot] = to_bcd(m); t_s[slot] = to_bcd(s); t_ok[slot] = 1;
+	t_h[slot] = to_bcd(h); t_m[slot] = to_bcd(m); t_s[slot] = to_bcd(s);
+	t_dd[slot] = to_bcd(dd); t_mo[slot] = to_bcd(mo); t_yy[slot] = to_bcd(yy);
+	t_ok[slot] = 1;
 }
 
-/* ------------------------------------------------------------------------------------------- the panel drawn */
+/* "hh:mm:ss" */
+static void fmt_time(char *d, int slot)
+{
+	if (!t_ok[slot]) {
+		const char *u = "--:--:--";
+		for (int i = 0; i < 9; i++) d[i] = u[i];
+		return;
+	}
+	d = bcd2(d, t_h[slot]); *d++ = ':';
+	d = bcd2(d, t_m[slot]); *d++ = ':';
+	d = bcd2(d, t_s[slot]); *d = 0;
+}
+
+/* "mm.dd.yy hh:mm:ss" */
+static void fmt_datetime(char *d, int slot)
+{
+	if (!t_ok[slot]) {
+		const char *u = "--.--.-- --:--:--";
+		for (int i = 0; i < 18; i++) d[i] = u[i];
+		return;
+	}
+	d = bcd2(d, t_mo[slot]); *d++ = '.';
+	d = bcd2(d, t_dd[slot]); *d++ = '.';
+	d = bcd2(d, t_yy[slot]); *d++ = ' ';
+	fmt_time(d, slot);
+}
+
+/* ------------------------------------------------------------------------------------------- the panel */
 #define CORNER 5
+/* the dashed frame: a solid L of 5 points at each corner, between them 2 off, 2 on, ..., 2 off; 256 - 10 and 40 - 10
+   are both 2 + 4n: every side is the mirror of itself */
 static int dash(int i, int n)
 {
 	if (i < CORNER || i >= n - CORNER) return 1;
@@ -149,65 +205,61 @@ static int dash(int i, int n)
 
 /* The background is transparent: the border of the machine shows through. The colours of the points are chosen
    against the border colour: black on a light border (green, cyan, yellow, white), white on a dark one; the text
-   has an outline of the other one, the marker an accent colour unlike the border. */
-static void draw(uint32_t ts0)
+   has an outline of the other one, the marker an accent colour unlike the border. marker: the GUI is active. */
+static void draw(uint32_t ts0, int border, int marker)
 {
 	int oldest = (ts0 >> 8) & 0xFF, newest = (ts0 >> 16) & 0xFF, pos = (ts0 >> 24) & 0xFF;
 	int count = (ts0 & TS0_EMPTY) ? 0 : ring_n(oldest, newest) + 1;
-	int idx = ring_n(oldest, pos);           /* 0 = the oldest */
-	int border = R_BORDER & 7;
 	int light = border >= 4;                 /* G set: green, cyan, yellow, white */
 	int fg = light ? C_BLACK : C_WHITE, ol = light ? C_WHITE : C_BLACK;
 	int accent = (border == 6 || border == 2 || border == 3) ? C_CYAN : (light ? 10 : C_YELLOW);   /* 10: bright red */
-	char buf[10];
+	int mark = marker ? pos : newest;        /* the snapshot of line 1 */
+	int idx = ring_n(oldest, mark);          /* 0 = the oldest */
+	char buf[24];
 
-	fill(C_NONE);
-	/* the dashed frame around the window: a solid L of 5 points at each corner, between them 2 points off, 2 on,
-	   ..., 2 off: (256 - 10) and (32 - 10) are both 2 + 4n, so every side is the mirror of itself */
+	clear();
 	for (int x = 0; x < 256; x++)
 		if (dash(x, 256)) { put(x, 0, fg); put(x, WIN_H - 1, fg); }
 	for (int y = 0; y < WIN_H; y++)
 		if (dash(y, WIN_H)) { put(0, y, fg); put(255, y, fg); }
 
 	if (count) {
+		/* line 1: #nnn/ccc and the date and time of the marked snapshot (the newest without the marker) */
 		buf[0] = '#';
-		dec3(buf + 1, idx + 1);
+		if (marker) dec3(buf + 1, idx + 1); else { buf[1] = buf[2] = buf[3] = '-'; }
 		buf[4] = '/';
 		dec3(buf + 5, count);
 		buf[8] = 0;
-		text(6, 3, buf, fg, ol);
-		if (t_ok[pos]) {
-			bcd2(buf, t_h[pos]); buf[2] = ':';
-			bcd2(buf + 3, t_m[pos]); buf[5] = ':';
-			bcd2(buf + 6, t_s[pos]); buf[8] = 0;
-		} else {
-			buf[0] = '-'; buf[1] = '-'; buf[2] = ':'; buf[3] = '-'; buf[4] = '-'; buf[5] = ':'; buf[6] = '-'; buf[7] = '-';
-			buf[8] = 0;
-		}
-		text(256 - 6 - 64, 3, buf, fg, ol);
+		text(5, 3, buf, fg, ol);
+		fmt_datetime(buf, mark);
+		text(251 - 8 * len(buf), 3, buf, fg, ol);
+		/* line 2: the time of the newest */
+		buf[0] = 'L'; buf[1] = 'A'; buf[2] = 'S'; buf[3] = 'T'; buf[4] = ' ';
+		fmt_time(buf + 5, newest);
+		text(251 - 8 * len(buf), 29, buf, fg, ol);
 	}
-	/* the timeline: the newest at the right end (inside the frame), a point per snapshot: a long tick every
-	   tenth from the newest, a short one else */
-	int x0 = 254 - count;
-	for (int x = 2; x < 254; x++)
-		put(x, 19, fg);
+
+	/* the timeline: column of snapshot i (0 = the oldest) = XR - (count - 1 - i), drawn from XL on */
+	for (int x = XL; x <= XR; x++)
+		put(x, TL_Y, fg);
 	for (int i = 0; i < count; i++) {
-		int from_new = count - 1 - i;
+		int from_new = count - 1 - i, x = XR - from_new;
+		if (x < XL) continue;
 		while (from_new >= 10) from_new -= 10;
-		int top = (from_new == 0) ? 14 : 16;
-		for (int y = top; y < 19; y++)
-			put(x0 + i, y, fg);
+		for (int y = (from_new == 0) ? TL_Y - 6 : TL_Y - 3; y < TL_Y; y++)
+			put(x, y, fg);
 	}
-	if (count) {
-		int xm = x0 + idx;
-		for (int y = 12; y < 22; y++) {
-			put(xm - 1, y, ol);
-			put(xm, y, accent);
-			put(xm + 1, y, ol);
+	if (count && marker) {
+		int xm = XR - (count - 1 - idx);
+		if (xm < XL) xm = XL;                     /* older ones: the marker stays at the left end */
+		for (int y = TL_Y - 8; y <= TL_Y + 2; y++) {
+			put_in(xm - 1, y, ol);
+			put_in(xm, y, accent);
+			put_in(xm + 1, y, ol);
 		}
-		for (int r = 0; r < 5; r++)              /* the marker under it */
+		for (int r = 0; r < 4; r++)               /* the triangle under it */
 			for (int x = xm - r; x <= xm + r; x++)
-				put(x, 23 + r, accent);
+				put_in(x, TL_Y + 3 + r, accent);
 	}
 	show();
 }
@@ -262,7 +314,8 @@ static void wait_idle(void)
 /* ------------------------------------------------------------------------------------------- main */
 int main(void)
 {
-	int open = 0, idle = 0, was_held = 0;
+	int open = 0, idle = 0, was_held = 0, shown = -1;
+	uint32_t drawn = 0xFFFFFFFFu;
 	uint8_t last_cnt = (uint8_t)R_TS1;
 
 	R_CTRL = 0;
@@ -271,30 +324,41 @@ int main(void)
 	for (;;) {
 		wait_frame();
 		uint32_t ts0 = R_TS0, ts1 = R_TS1;
+		int border = R_BORDER & 7, always = R_OSD & 1;
 
-		/* a snapshot was taken: its time */
+		/* a snapshot was taken: its date and time */
 		if ((uint8_t)ts1 != last_cnt) {
 			last_cnt = (uint8_t)ts1;
 			stamp((ts1 >> 8) & 0xFF);
+			drawn = 0xFFFFFFFFu;
 		}
 
 		int held = (ts0 & TS0_HELD) != 0;
 		int fkey = key_down(K_F9) || key_down(K_F10);
 		if (!open) {
-			/* opens when the machine gets held with snapshots in the ring (F9 / F10 with "Pause on rewind"), or
+			/* active when the machine gets held with snapshots in the ring (F9 / F10 with "Pause on rewind"), or
 			   at F9 / F10 while held */
 			if (held && !(ts0 & TS0_EMPTY) && (!was_held || fkey)) {
 				open = 1;
 				idle = 0;
 				rep_code = 0;
-				R_CTRL = CTRL_WIN | CTRL_KCAP | CTRL_HOLD;
 			}
 		}
 		was_held = held;
+
+		int visible = open || (always && !(ts0 & TS0_EMPTY));
+		R_CTRL = (visible ? CTRL_WIN : 0) | (open ? CTRL_KCAP | CTRL_HOLD : 0);
+		/* drawn again when something on it changes (not the busy bit: a restore is drawn when done) */
+		uint32_t sig = (ts0 & ~(uint32_t)TS0_BUSY) ^ ((uint32_t)border << 5) ^ ((uint32_t)open << 7);
+		if (visible && (sig != drawn || shown != open)) {
+			if (!(ts0 & TS0_BUSY)) {
+				draw(ts0, border, open);
+				drawn = sig;
+				shown = open;
+			}
+		}
 		if (!open)
 			continue;
-
-		draw(ts0);
 		if (ts0 & TS0_BUSY)
 			continue;                            /* a restore runs: the keys wait */
 
@@ -331,9 +395,9 @@ int main(void)
 		}
 		if (close) {
 			wait_idle();
-			R_CTRL = 0;
-			R_CMD = CMD_RESUME;
 			open = 0;
+			R_CTRL = (always ? CTRL_WIN : 0);
+			R_CMD = CMD_RESUME;
 		}
 	}
 }
