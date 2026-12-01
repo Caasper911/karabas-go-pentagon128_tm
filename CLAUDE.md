@@ -1,7 +1,8 @@
 # Pentagon 128 TimeMachine (timeshift)
 
 A Pentagon 128 core for Karabas Go Mini rev.G (Go / Mini later) that snapshots the whole machine into the SDRAM of
-the board every period (OSD) and steps back / forward through the snapshots with F9 / F10. Made from
+the board every period (OSD) and steps back / forward through the snapshots with Win + Left / Right (the OSD
+triggers Back / Forward), with a timeline panel drawn by its own GUI computer. Made from
 src/pentagon128 of ../karabas-go-core-zx3d (itself from karabas-go-core-profi): VHDL, SRAM only for the machine.
 Kept: Pentagon 128 (128 KB), one AY / YM, DivMMC (esxDOS 0.9.0), USB keyboard, Kempston mouse, MCU link v2 OSD.
 
@@ -19,7 +20,17 @@ Kept: Pentagon 128 (128 KB), one AY / YM, DivMMC (esxDOS 0.9.0), USB keyboard, K
   T state before the frame position of the snapshot (T0 after a reset).
 - Simulation (ISim, Windows ISE 14.7): `src/sim/ctx/run_ctx.sh [T] [SEED] [GAP]` (two T80s, the restored one must
   match the reference transaction for transaction, frame time included); `src/sim/run_ts.sh [FRAMES]` (whole
-  machine with SRAM + SDRAM models: slot contents, restored state, timing of two restores of one slot).
+  machine with SRAM + SDRAM models: slot contents, restored state, timing of two restores of one slot;
+  `run_ts.sh 4 1` the self-test, `run_ts.sh 10 0 1` the GUI with its program; WORK=dir for a second run at once).
   ISim: no Verilog hierarchical references into VHDL entities (the TB sees the engine through TS_DBG / TS_REG
   ports); inout between Verilog and VHDL does not pass values (pentagon128_sim.vhd splits the buses).
+- GUI: rtl/gui/gui_soc.v = VexRiscv_Min (rv32i, pythondata-cpu-vexriscv 642ecfe) + 16 KB BRAM + a 256 x 64 x 4-bit
+  overlay window (read with the HC_O / VC_O counters of pentagon_video) + registers (engine ring / goto / resume /
+  hold, keyboard capture, MCU RTC, border, OSD). Its program src/fw (C, xPack riscv-none-elf-gcc, -march=rv32i)
+  is a ROM item of core.json at #400000 (the MCU loader; memory.vhd writes the SRAM only below #200000):
+  changing the GUI needs only `make` (the .kg), no FPGA build. `make -C fw preview` draws the panel on the PC
+  (sim/out/panel_preview.png). The Spectrum Z80 is never used for the GUI (its state is the snapshot).
+- Keys: the MCU keeps the keys of its hotkeys (Win + Left / Right) out of the keyboard report: the engine counts
+  Back / Forward presses for the GUI (TS1); no key reaches the Spectrum while Win is held; F1..F12 never do.
+- OSD switch indexes are fixed (pages of core.json only reorder): 1 unused (DivMMC is always on), 9 = Idle stop.
 - sjasmplus: `--raw` ignores org gaps; the test programs use `device noslot64k` + `savebin`.
