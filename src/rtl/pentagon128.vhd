@@ -225,7 +225,7 @@ signal ts_busy, ts_test_show, sd_cal_ok : std_logic;
 signal gui_rst, gui_ld_wr, gui_hit, gui_goto, gui_resume, gui_hold, gui_kcap : std_logic;
 signal gui_ix : std_logic_vector(3 downto 0);
 signal gui_slot, gui_rtc_a, gui_rtc_do : std_logic_vector(7 downto 0);
-signal st_oldest, st_newest, snap_cnt, snap_slot : std_logic_vector(7 downto 0);
+signal st_oldest, st_newest, snap_cnt, snap_slot, ts_key_cnt : std_logic_vector(7 downto 0);
 signal st_empty, st_live : std_logic;
 signal sd_cal_pass : std_logic_vector(7 downto 0);
 signal ts_test_res : std_logic_vector(1 downto 0);
@@ -805,6 +805,7 @@ port map (
 	st_live			=> st_live,
 	snap_cnt			=> snap_cnt,
 	snap_slot		=> snap_slot,
+	key_cnt			=> ts_key_cnt,
 	dma_req			=> dma_req,
 	dma_we			=> dma_we,
 	dma_a				=> dma_a,
@@ -905,6 +906,7 @@ port map (
 	ts_frozen		=> ts_frozen,
 	ts_snap_cnt		=> snap_cnt,
 	ts_snap_slot	=> snap_slot,
+	ts_key_cnt		=> ts_key_cnt,
 	ts_goto			=> gui_goto,
 	ts_goto_slot	=> gui_slot,
 	ts_resume		=> gui_resume,

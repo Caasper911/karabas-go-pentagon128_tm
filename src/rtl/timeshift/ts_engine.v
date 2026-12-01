@@ -110,6 +110,7 @@ module ts_engine #(
 	output wire         st_live,
 	output reg  [7:0]   snap_cnt,            // snapshots added to the ring (a counter)
 	output reg  [7:0]   snap_slot,           // the slot of the last one
+	output reg  [7:0]   key_cnt,             // Back / Forward presses (a counter: the GUI does not see the hotkeys)
 
 	// the SRAM (memory.vhd DMA)
 	output wire         dma_req,
@@ -329,6 +330,8 @@ module ts_engine #(
 		fwd_r  <= key_fwd;
 		if (key_back && !back_r) back_p <= 1'b1;
 		if (key_fwd && !fwd_r)   fwd_p <= 1'b1;
+		if ((key_back && !back_r) || (key_fwd && !fwd_r))
+			key_cnt <= key_cnt + 1'b1;
 		if (int_r && !int_n && hold_f != 8'd0)
 			hold_f <= hold_f - 1'b1;
 		if (rw_pause && ((key_back && !back_r) || (key_fwd && !fwd_r)))

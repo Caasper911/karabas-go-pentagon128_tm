@@ -326,6 +326,7 @@ int main(void)
 	int open = 0, idle = 0, was_held = 0, shown = -1;
 	uint32_t drawn = 0xFFFFFFFFu;
 	uint8_t last_cnt = (uint8_t)R_TS1;
+	uint8_t last_keys = (uint8_t)(R_TS1 >> 16);
 
 	R_CTRL = 0;
 	R_OVL = WIN_Y | (WIN_H << 16);
@@ -343,7 +344,11 @@ int main(void)
 		}
 
 		int held = (ts0 & TS0_HELD) != 0;   /* the machine is to be held (it may still run: esxDOS) */
-		int fkey = win_down() && (key_down(K_LEFT) || key_down(K_RIGHT));   /* Win + Left / Right: back / forward */
+		/* Win + Left / Right (Back / Forward of the OSD): the MCU keeps these keys from the report, the engine counts
+		   the presses */
+		uint8_t keys = (uint8_t)(ts1 >> 16);
+		int fkey = (keys != last_keys) || (win_down() && (key_down(K_LEFT) || key_down(K_RIGHT)));
+		last_keys = keys;
 		if (!open) {
 			/* active when the machine gets held with snapshots in the ring (Win + Left / Right with "Pause on rewind"), or
 			   at Win + Left / Right while held */
