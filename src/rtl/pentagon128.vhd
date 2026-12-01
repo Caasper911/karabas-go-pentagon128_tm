@@ -151,7 +151,7 @@ signal lvl : std_logic_vector(2 downto 0);
 -- MCU
 signal mcu_busy, mcu_hold : std_logic;
 signal zero128 : std_logic_vector(127 downto 0) := (others => '0');
-signal sw_regs : std_logic_vector(9*8-1 downto 0);
+signal sw_regs : std_logic_vector(10*8-1 downto 0);
 signal kbd, kbd_f : std_logic_vector(55 downto 0);
 signal btns : std_logic_vector(5 downto 0);
 signal ms_x8, ms_y8, ms_z8, ms_b8 : std_logic_vector(7 downto 0);
@@ -193,7 +193,7 @@ signal zc_do_bus : std_logic_vector(7 downto 0);
 signal cpu_cen, cpu_bound : std_logic;
 signal cpu_reg, ts_dir : std_logic_vector(228 downto 0);
 signal ts_freeze, ts_cpu_rst, ts_dirset : std_logic;
-signal ts_on, ts_back, ts_fwd : std_logic;
+signal ts_on, ts_back, ts_fwd, ts_rw_pause, ts_hold : std_logic;
 signal ts_period : std_logic_vector(2 downto 0);
 signal ts_ld_ports, ts_ld_sd_cs_n : std_logic;
 signal ts_ld_7ffd, ts_ld_fe, ts_ld_e3 : std_logic_vector(7 downto 0);
@@ -394,7 +394,7 @@ VMODE <= "0000";
 U5: entity work.kg_mcu2
 generic map(
 	CAPS => x"0000",
-	SW_N => 9,
+	SW_N => 10,
 	CS_FILTER => 3,
 	ENABLE_OSD => 1,
 	ENABLE_IMG => 0,
@@ -485,7 +485,7 @@ begin
 end process;
 
 -- OSD items (core.json): 0 PSG Mix, 1 DivMMC, 2 Pause, 3 NMI, 4 Reset, 5 Timeshift, 6 Period, 7 Back (F9),
--- 8 Forward (F10)
+-- 8 Forward (F10), 9 Pause on rewind
 kb_psg_type <= '1' when sw_regs(2 downto 0) >= "011" else '0';
 with sw_regs(2 downto 0) select kb_psg_mix <=
 	"00" when "000" | "011", -- ABC
@@ -499,6 +499,7 @@ ts_on <= sw_regs(5*8) when SIM = 0 else SIM_TS;
 ts_period <= sw_regs(6*8+2 downto 6*8) when SIM = 0 else "000";
 ts_back <= sw_regs(7*8) when SIM = 0 else SIM_BACK;
 ts_fwd <= sw_regs(8*8) when SIM = 0 else SIM_FWD;
+ts_rw_pause <= sw_regs(9*8) when SIM = 0 else '0';
 
 -- a reset when DivMMC is switched in the OSD
 process (clk_bus_i)
@@ -654,7 +655,7 @@ begin
 			psg_l <= ("0000" & ay_a) + ("0000" & ay_b) + ("0000" & ay_c);
 			psg_r <= ("0000" & ay_a) + ("0000" & ay_b) + ("0000" & ay_c);
 		end case;
-		if loader_act = '1' or kb_pause = '1' then
+		if loader_act = '1' or ts_hold = '1' then   -- the pause, the hold of "Pause on rewind"
 			mix_l <= (others => '0');
 			mix_r <= (others => '0');
 		else
@@ -761,6 +762,8 @@ port map (
 	key_back			=> ts_back,
 	key_fwd			=> ts_fwd,
 	pause				=> kb_pause,
+	rw_pause			=> ts_rw_pause,
+	hold				=> ts_hold,
 	dma_req			=> dma_req,
 	dma_we			=> dma_we,
 	dma_a				=> dma_a,

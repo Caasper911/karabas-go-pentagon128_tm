@@ -88,6 +88,8 @@ module ts_engine #(
 	input  wire         key_back,            // F9 (OSD trigger)
 	input  wire         key_fwd,             // F10
 	input  wire         pause,
+	input  wire         rw_pause,            // OSD "Pause on rewind": hold the CPU while F9 / F10 are being pressed
+	output wire         hold,                // the CPU is held by the pause or by rw_pause (mute the sound)
 
 	// the SRAM (memory.vhd DMA)
 	output wire         dma_req,
@@ -159,6 +161,12 @@ module ts_engine #(
 
 	// ------------------------------------------------------------------------------------ keys
 	reg back_r, fwd_r, back_p, fwd_p;
+	// "Pause on rewind": every F9 / F10 holds the CPU for HOLD_F more frames; it runs again (from the frame position
+	// of the restored snapshot) when no key came for that long. paused = the OSD pause or this hold.
+	localparam [7:0] HOLD_F = 8'd150;        // 3 s
+	reg [7:0] hold_f;
+	wire      paused = pause | (hold_f != 8'd0);
+	assign hold = paused;
 
 	// ------------------------------------------------------------------------------------ main FSM
 	localparam [3:0] S_RESET = 4'd0, S_IDLE = 4'd1, S_FRZ = 4'd2, S_PF = 4'd3, S_START = 4'd4, S_SAVE = 4'd5,
@@ -288,6 +296,12 @@ module ts_engine #(
 		fwd_r  <= key_fwd;
 		if (key_back && !back_r) back_p <= 1'b1;
 		if (key_fwd && !fwd_r)   fwd_p <= 1'b1;
+		if (int_r && !int_n && hold_f != 8'd0)
+			hold_f <= hold_f - 1'b1;
+		if (rw_pause && ((key_back && !back_r) || (key_fwd && !fwd_r)))
+			hold_f <= HOLD_F;
+		if (!rw_pause)
+			hold_f <= 8'd0;
 
 		if (int_r && !int_n && show_f != 7'd0)
 			show_f <= show_f - 1'b1;
@@ -342,6 +356,7 @@ module ts_engine #(
 			tcnt <= 17'd0;
 			show_f <= 7'd0;
 			test_res <= 2'b00;
+			hold_f <= 8'd0;
 		end else if (mreset) begin
 			// the machine is reset: drop any work (a slot being written is not added to the ring)
 			st <= (st == S_RESET) ? S_RESET : S_IDLE;
@@ -364,7 +379,7 @@ module ts_engine #(
 		S_IDLE:
 			if (!sd_idle) begin
 				// a burst of an aborted job still runs: wait
-			end else if (back_p || fwd_p || (due && !pause)) begin
+			end else if (back_p || fwd_p || (due && !paused)) begin
 				save_now <= 1'b0;
 				if (back_p) begin
 					back_p <= 1'b0;
@@ -393,15 +408,15 @@ module ts_engine #(
 					win <= 1'b0;
 					st <= S_FRZ;
 				end
-			end else if (pause && !freeze) begin
+			end else if (paused && !freeze) begin
 				op <= OP_PAUSE;
 				win <= 1'b0;
 				st <= S_FRZ;
-			end else if (!pause && freeze) begin
+			end else if (!paused && freeze) begin
 				if (rel_pending)
 					st <= S_REL;
 				else
-					freeze <= 1'b0;                        // pause off
+					freeze <= 1'b0;                        // paused off
 			end
 
 		S_FRZ:
@@ -418,7 +433,7 @@ module ts_engine #(
 				end else
 					freeze <= 1'b1;
 				st <= S_PF;
-			end else if (op == OP_PAUSE && !pause)
+			end else if (op == OP_PAUSE && !paused)
 				st <= S_IDLE;
 
 		S_PF:
@@ -713,7 +728,7 @@ module ts_engine #(
 
 		S_REL:
 			// the restored CPU runs from the frame position of its snapshot
-			if (pause)
+			if (paused)
 				st <= S_IDLE;
 			else if (ena_cpu && tcnt == rel_t) begin
 				freeze <= 1'b0;
@@ -724,9 +739,9 @@ module ts_engine #(
 		S_DONE: begin
 			fcnt <= 12'd0;
 			if (rel_pending)
-				st <= pause ? S_IDLE : S_REL;
+				st <= paused ? S_IDLE : S_REL;
 			else begin
-				if (!pause)
+				if (!paused)
 					freeze <= 1'b0;
 				st <= S_IDLE;
 			end
