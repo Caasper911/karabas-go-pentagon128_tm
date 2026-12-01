@@ -1,6 +1,6 @@
 # Pentagon 128 timeshift core, Karabas Go Mini rev.G only (for now): the ISE 14.7 command line flow of the Profi core.
 #
-#   make                 synthesis, implementation, bitstream, p128ts.kg (= make minig)
+#   make                 synthesis, implementation, bitstream, p128tm.kg (= make minig)
 #   make minig-xst       one step: minig-xst (.ngc), minig-impl (.bin), minig-core (.kg)
 #   make minig-report    LUTs, slices, block RAMs and the timing result of the last build
 #   make clean           the intermediate files (not the .bin / .kg files)
@@ -34,7 +34,7 @@ XIL = source $(ISE_SETTINGS) > /dev/null;
 XIL_BITGEN = $(XIL)
 endif
 
-KG = p128ts.kg
+KG = p128tm.kg
 JSON = core.json
 PYTHON ?= python3
 # make_core.py: a symlink to karabas-go-tools; without symlinks (git on Windows) a text file with its target

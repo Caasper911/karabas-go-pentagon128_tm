@@ -48,7 +48,7 @@ DivMMC (esxDOS 0.9.0) включён всегда.
 ```sh
 git clone --recursive <repo>          # подмодуль modules (karabas-go-modules)
 cd src
-make minig                            # XST, MAP, PAR, bitgen -> karabas_minig.bin, p128ts.kg
+make minig                            # XST, MAP, PAR, bitgen -> karabas_minig.bin, p128tm.kg
 make minig-report                     # LUT, слайсы, BRAM, тайминг
 ```
 

@@ -11,7 +11,7 @@ Kept: Pentagon 128 (128 KB), one AY / YM, DivMMC (esxDOS 0.9.0), USB keyboard, K
   core.json, Makefile, karabas_minig.prj with "../modules/..." paths); `src/make_core.py` = a text link to
   ../../karabas-go-tools/make_core/make_core.py.
 - Build: `cd src && make minig` (MAP / PAR under tools/limited.sh: 35 min, 15 min silent; tools/par_multi.sh for
-  cost tables near full slices); bump "build" in core.json with every change. Output p128ts.kg.
+  cost tables near full slices); bump "build" in core.json with every change. Output p128tm.kg.
 - Timeshift: rtl/timeshift/ts_engine.v (ring, freeze, copy, restore), ts_sdram.v (bursts of 8). The T80
   (rtl/t80se) has the MiSTer REG / DIRSet / DIR debug port, extended here with HALT and WZ, plus BOUND: the
   instruction boundary at which REG is the whole CPU state (no pending write-back of the previous instruction:
