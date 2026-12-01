@@ -1,4 +1,4 @@
-# Pentagon 128 TS: устройство
+# Pentagon 128 TimeMachine: устройство
 
 Ядро для Karabas Go Mini rev.G (xc6slx25-2ftg256). Машина — Pentagon 128 из `src/pentagon128` репозитория
 karabas-go-core-zx3d (а тот — из Profi), без zx3d, экрана 16 цветов и 512 КБ. Добавлена «машина времени»:

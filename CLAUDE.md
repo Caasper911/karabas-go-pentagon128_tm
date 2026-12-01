@@ -1,4 +1,4 @@
-# Pentagon 128 TS (timeshift)
+# Pentagon 128 TimeMachine (timeshift)
 
 A Pentagon 128 core for Karabas Go Mini rev.G (Go / Mini later) that snapshots the whole machine into the SDRAM of
 the board every period (OSD) and steps back / forward through the snapshots with F9 / F10. Made from

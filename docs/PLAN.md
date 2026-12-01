@@ -1,4 +1,4 @@
-# Pentagon 128 TS: план
+# Pentagon 128 TimeMachine: план
 
 Задание (2026-11-30): Pentagon 128 с функцией timeshift. Основа — Pentagon 128 из karabas-go-core-zx3d
 (`src/pentagon128`), оставить Pentagon 128, AY, DivMMC (и мышь); T80 с сохранением / восстановлением контекста,
