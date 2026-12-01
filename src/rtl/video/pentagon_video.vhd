@@ -40,7 +40,12 @@ entity pentagon_video is
 		ACTIVE 	: out std_logic;
 		LOCK 		: out std_logic;		
 
-		COUNT_BLOCK : out std_logic		
+		COUNT_BLOCK : out std_logic;
+
+		-- the counters (registers, as the RGB process sees them before its clock edge): the GUI window of the
+		-- timeshift core is read from them (gui_soc)
+		HC_O		: out std_logic_vector(9 downto 0);
+		VC_O		: out std_logic_vector(8 downto 0)
 	);
 end entity;
 
@@ -302,6 +307,9 @@ begin
 	HCNT <= '0' & std_logic_vector(hor_cnt) & std_logic_vector(chr_col_cnt);
 	VCNT <= std_logic_vector(ver_cnt) & std_logic_vector(chr_row_cnt);
 	
+	HC_O <= hcnt;
+	VC_O <= vcnt;
+
 	COUNT_BLOCK <= '1' when paper = '0' and (chr_col_cnt(2) = '0' or hor_cnt(0) = '0') else '0';
 
 	-- end of hdmi frame strobe (h/v blank start)

@@ -27,6 +27,7 @@
 //   F9 (back):          live: save "now" to pos + 1, restore pos (the snapshot before "now");
 //                       else: restore pos - 1 (if pos is not the oldest); live = 0
 //   F10 (forward):      not live and pos is not the newest: restore pos + 1; live = 0
+//   GUI goto slot s:    restore s (live: "now" saved to pos + 1 first, as F9)
 //   F10, live:          the self-test: save to slot SLOTS (not in the ring), read it back and compare with the
 //                       SRAM and the live state (test_res), restore it; the top shows test_res on the border
 // After a snapshot or a restore the timer starts again. Pause (OSD) freezes the CPU at a boundary too: F9 / F10
@@ -89,7 +90,19 @@ module ts_engine #(
 	input  wire         key_fwd,             // F10
 	input  wire         pause,
 	input  wire         rw_pause,            // OSD "Pause on rewind": hold the CPU while F9 / F10 are being pressed
-	output wire         hold,                // the CPU is held by the pause or by rw_pause (mute the sound)
+	output wire         hold,                // the CPU is held by the pause, rw_pause or the GUI (mute the sound)
+
+	// the GUI (gui_soc)
+	input  wire         gui_goto,            // a clock: restore slot gui_slot (live: "now" is saved first)
+	input  wire [7:0]   gui_slot,
+	input  wire         gui_resume,          // a clock: end the hold of F9 / F10 now
+	input  wire         gui_hold,            // hold the CPU (as the pause) while the GUI is open
+	output wire [7:0]   st_oldest,
+	output wire [7:0]   st_newest,
+	output wire         st_empty,
+	output wire         st_live,
+	output reg  [7:0]   snap_cnt,            // snapshots added to the ring (a counter)
+	output reg  [7:0]   snap_slot,           // the slot of the last one
 
 	// the SRAM (memory.vhd DMA)
 	output wire         dma_req,
@@ -165,14 +178,23 @@ module ts_engine #(
 	// of the restored snapshot) when no key came for that long. paused = the OSD pause or this hold.
 	localparam [7:0] HOLD_F = 8'd150;        // 3 s
 	reg [7:0] hold_f;
-	wire      paused = pause | (hold_f != 8'd0);
+	wire      paused = pause | (hold_f != 8'd0) | gui_hold;
 	assign hold = paused;
+	reg       goto_p;
+	reg [7:0] goto_s;
+	// slot s holds a snapshot of the ring
+	wire      goto_ok = !empty && ((newest >= oldest) ? (goto_s >= oldest && goto_s <= newest)
+	                                                  : (goto_s >= oldest || goto_s <= newest));
+	assign st_oldest = oldest;
+	assign st_newest = newest;
+	assign st_empty = empty;
+	assign st_live = live;
 
 	// ------------------------------------------------------------------------------------ main FSM
 	localparam [3:0] S_RESET = 4'd0, S_IDLE = 4'd1, S_FRZ = 4'd2, S_PF = 4'd3, S_START = 4'd4, S_SAVE = 4'd5,
 	                 S_LOAD = 4'd6, S_APPLY = 4'd7, S_REL = 4'd8, S_DONE = 4'd9, S_VERIFY = 4'd10, S_UNDO = 4'd11,
 	                 S_FIN = 4'd12;
-	localparam [2:0] OP_PAUSE = 3'd0, OP_AUTO = 3'd1, OP_BACK = 3'd2, OP_FWD = 3'd3, OP_TEST = 3'd4;
+	localparam [2:0] OP_PAUSE = 3'd0, OP_AUTO = 3'd1, OP_BACK = 3'd2, OP_FWD = 3'd3, OP_TEST = 3'd4, OP_GOTO = 3'd5;
 	localparam [7:0] TEST_SLOT = SLOTS;
 
 	(* fsm_extract = "no" *) reg [3:0] st;
@@ -300,8 +322,12 @@ module ts_engine #(
 			hold_f <= hold_f - 1'b1;
 		if (rw_pause && ((key_back && !back_r) || (key_fwd && !fwd_r)))
 			hold_f <= HOLD_F;
-		if (!rw_pause)
+		if (!rw_pause || gui_resume)
 			hold_f <= 8'd0;
+		if (gui_goto) begin
+			goto_p <= 1'b1;
+			goto_s <= gui_slot;
+		end
 
 		if (int_r && !int_n && show_f != 7'd0)
 			show_f <= show_f - 1'b1;
@@ -351,6 +377,9 @@ module ts_engine #(
 			live <= 1'b1;
 			oldest <= 8'd0; newest <= 8'd0; pos <= 8'd0;
 			back_p <= 1'b0; fwd_p <= 1'b0; due <= 1'b0; fcnt <= 12'd0;
+			goto_p <= 1'b0;
+			snap_cnt <= 8'd0;
+			snap_slot <= 8'd0;
 			rel_pending <= 1'b0;
 			int_start <= 1'b0;
 			tcnt <= 17'd0;
@@ -370,6 +399,7 @@ module ts_engine #(
 			live <= 1'b1;
 			rel_pending <= 1'b0;
 			back_p <= 1'b0; fwd_p <= 1'b0;
+			goto_p <= 1'b0;
 			fcnt <= 12'd0;
 		end else case (st)
 		S_RESET:
@@ -379,9 +409,17 @@ module ts_engine #(
 		S_IDLE:
 			if (!sd_idle) begin
 				// a burst of an aborted job still runs: wait
-			end else if (back_p || fwd_p || (due && !paused)) begin
+			end else if (back_p || fwd_p || goto_p || (due && !paused)) begin
 				save_now <= 1'b0;
-				if (back_p) begin
+				if (goto_p && !back_p && !fwd_p) begin
+					goto_p <= 1'b0;
+					op <= OP_GOTO;
+					win <= 1'b0;
+					if (goto_ok && !(goto_s == pos && !live)) begin
+						save_now <= live;
+						st <= freeze ? S_START : S_FRZ;
+					end
+				end else if (back_p) begin
 					back_p <= 1'b0;
 					op <= OP_BACK;
 					if (empty || (!live && pos == oldest))
@@ -459,11 +497,11 @@ module ts_engine #(
 			end else if (op == OP_AUTO || save_now) begin
 				job_we <= 1'b1;
 				slot <= empty ? 8'd0 : inc(pos);
-				ld_slot <= pos;
+				ld_slot <= (op == OP_GOTO) ? goto_s : pos;
 				st <= S_SAVE;
 			end else begin
 				job_we <= 1'b0;
-				slot <= (op == OP_BACK) ? dec(pos) : inc(pos);
+				slot <= (op == OP_GOTO) ? goto_s : (op == OP_BACK) ? dec(pos) : inc(pos);
 				cpu_rst <= 1'b1;
 				st <= S_LOAD;
 			end
@@ -562,7 +600,9 @@ module ts_engine #(
 					newest <= slot;
 					pos <= slot;
 					fcnt <= 12'd0;
-					if (op == OP_BACK) begin
+					snap_cnt <= snap_cnt + 1'b1;
+					snap_slot <= slot;
+					if (op == OP_BACK || op == OP_GOTO) begin
 						// "now" saved: restore the one before it
 						live <= 1'b0;
 						rp <= 6'd0; wp <= 6'd0; bi <= 14'd0; bwords <= 4'd0; wi <= 17'd0; hb <= 1'b0;

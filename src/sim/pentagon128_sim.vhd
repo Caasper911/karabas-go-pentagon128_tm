@@ -36,6 +36,8 @@ port (
 	SIM_TS : in std_logic := '0';
 	SIM_BACK : in std_logic := '0';
 	SIM_FWD : in std_logic := '0';
+	SIM_KBD : in std_logic_vector(55 downto 0) := (others => '0');
+	SIM_RWP : in std_logic := '0';
 	TS_DBG : out std_logic_vector(63 downto 0);
 	TS_REG : out std_logic_vector(228 downto 0)
 );
@@ -60,7 +62,7 @@ begin
 		OSD_WR => open, OSD_WADDR => open, OSD_WDATA => open, OSD_EN => open, OSD_FG => open, OSD_BG => open,
 		OSD_ALPHA => open, OSD_PX => open, OSD_PY => open, OSD_PW => open, OSD_PH => open, OSD_PLACE => open,
 		OSD_ZOOM => open,
-		SIM_TS => SIM_TS, SIM_BACK => SIM_BACK, SIM_FWD => SIM_FWD, TS_DBG => TS_DBG, TS_REG => TS_REG
+		SIM_TS => SIM_TS, SIM_BACK => SIM_BACK, SIM_FWD => SIM_FWD, SIM_KBD => SIM_KBD, SIM_RWP => SIM_RWP, TS_DBG => TS_DBG, TS_REG => TS_REG
 	);
 
 	md(7 downto 0) <= MD_I when mrd_n_i(0) = '0' and mwr_n_i(0) = '1' else (others => 'Z');

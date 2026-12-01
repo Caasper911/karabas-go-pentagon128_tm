@@ -18,6 +18,8 @@ module tb_ts;
 	parameter K_BACK2 = 9;
 	parameter RUN_CLOCKS = 300000; // the RAM compared this long after a release
 	parameter SELFTEST = 0;        // 1: only the self-test: F10 in frame 2 (live), green expected, end at frame 4
+	parameter GUITEST = 0;         // 1: the GUI: "Pause on rewind" on, F9 in frame 5 (the panel opens), Left in
+	                               // frame 7 (the snapshot before), the picture of frame FRAMES (run_ts.sh 10 0 1)
 
 	reg clk50 = 0;
 	always #10 clk50 = ~clk50;
@@ -36,6 +38,7 @@ module tb_ts;
 	wire [1:0]  sdr_dqm;
 	wire [228:0] cpu_reg;
 	reg         ts_on = 1, k_back = 0, k_fwd = 0;
+	reg  [55:0] kbd = 56'd0;
 
 	pentagon128_sim #(.TS_SIM_PERIOD(1)) u_dut (
 		.CLK_50MHZ(clk50), .CLK_BUS(clk_bus), .ARESET(areset),
@@ -43,7 +46,7 @@ module tb_ts;
 		.SDR_A(sdr_a), .SDR_BA(sdr_ba), .SDR_DQ_I(sdr_dq_i), .SDR_DQ_O(sdr_dq_o), .SDR_RAS_N(sdr_ras_n),
 		.SDR_CAS_N(sdr_cas_n), .SDR_WE_N(sdr_we_n), .SDR_DQM(sdr_dqm),
 		.RGB_CLK(rgb_clk), .RGB(rgb), .RGB_FRAME(frame),
-		.SIM_TS(ts_on), .SIM_BACK(k_back), .SIM_FWD(k_fwd), .TS_DBG(dbg), .TS_REG(cpu_reg)
+		.SIM_TS(ts_on), .SIM_BACK(k_back), .SIM_FWD(k_fwd), .SIM_KBD(kbd), .SIM_RWP(GUITEST != 0), .TS_DBG(dbg), .TS_REG(cpu_reg)
 	);
 
 	sram_model u_sram (.a(ma), .d_in(md), .d_out(md_i), .oe_n(mrd_n[0]), .we_n(mwr_n[0]));
@@ -211,7 +214,8 @@ module tb_ts;
 				$fclose(f);
 				$display("tb_ts: done: %0d saves, %0d restores, %0d releases, model errors %0d, errors %0d",
 				         saves, restores, releases, u_sdram.errors, errors);
-				if (SELFTEST ? (errors == 0 && u_sdram.errors == 0 && tests == 1 && restores == 1)
+				if (GUITEST ? (errors == 0 && u_sdram.errors == 0 && restores == 2)
+				  : SELFTEST ? (errors == 0 && u_sdram.errors == 0 && tests == 1 && restores == 1)
 				             : (errors == 0 && u_sdram.errors == 0 && saves >= 4 && restores == 3 && releases == 3))
 					$display("tb_ts: PASS");
 				else
@@ -241,7 +245,15 @@ module tb_ts;
 			$display("tb_ts: key %0s at %0t", fwd ? "F10" : "F9", $time);
 		end
 	endtask
-	initial if (SELFTEST) begin
+	initial if (GUITEST) begin
+		wait (nframe == 5); key(0);
+		wait (nframe == 7);
+		#10000000;
+		kbd = 56'h50 << 8;                       // Left: the key in KB_DAT0 (bits 15..8)
+		#3000000;
+		kbd = 56'd0;
+		$display("tb_ts: key Left at %0t", $time);
+	end else if (SELFTEST) begin
 		wait (nframe == 2); key(1);
 	end else begin
 		wait (nframe == K_BACK1); key(0);

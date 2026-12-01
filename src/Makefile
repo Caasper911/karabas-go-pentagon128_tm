@@ -48,6 +48,10 @@ PAR_minig = -ol high -xe n -mt 4
 
 INCLUDES = $(wildcard ../modules/rtl/mcu/*.vh)
 
+# the GUI program (src/fw: xPack riscv-none-elf-gcc), a ROM item of core.json
+fw/gui.bin: $(wildcard fw/*.c fw/*.h fw/*.S fw/link.ld fw/Makefile)
+	$(MAKE) -C fw PYTHON=$(PYTHON)
+
 .PHONY: all clean $(BOARDS) $(BOARDS:=-xst) $(BOARDS:=-impl) $(BOARDS:=-core) $(BOARDS:=-report)
 
 all: $(BOARDS)
@@ -67,7 +71,7 @@ karabas_$(1).bin: karabas_$(1).ngc karabas_$(1).ucf karabas_$(1).ut
 	@grep -q "All constraints were met" karabas_$(1).par || { echo "timing not met: see karabas_$(1).twr"; exit 1; }
 	$(XIL_BITGEN) bitgen -intstyle ise -f karabas_$(1).ut karabas_$(1).ncd > bitgen.log
 
-kg_$(1).stamp: karabas_$(1).bin $(JSON) $$(wildcard roms/*)
+kg_$(1).stamp: karabas_$(1).bin $(JSON) $$(wildcard roms/*) fw/gui.bin
 	$(PYTHON) $(MAKE_CORE) $(JSON) $(KG) --boards $(1)
 	touch $$@
 

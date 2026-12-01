@@ -5,7 +5,8 @@
 -- keyboard, mouse, DivMMC, MCU link v2 and video timing; zx3d, the 16 colour screen and the 512 KB are out.
 -- Memory: SRAM only (rtl/memory/memory.vhd), the video reads its screen from the SRAM in its own slots.
 -- Timeshift (rtl/timeshift): snapshots of the machine in the SDRAM, taken every period (OSD), F9 / F10 step back /
--- forward through them (ts_engine.v).
+-- forward through them (ts_engine.v). The GUI (rtl/gui): its own computer (VexRiscv, its own block RAM, the
+-- program src/fw from core.json) with a window over the picture (the timeline in the top border).
 --
 -- CPU T80 at 3.5 MHz, no contention (Pentagon), INT of the Pentagon frame (71680 T)
 -- 128 KB of RAM: 8 pages of 16 KB
@@ -103,6 +104,8 @@ port (
 	SIM_TS : in std_logic := '0';
 	SIM_BACK : in std_logic := '0';
 	SIM_FWD : in std_logic := '0';
+	SIM_KBD : in std_logic_vector(55 downto 0) := (others => '0');
+	SIM_RWP : in std_logic := '0';
 	TS_DBG : out std_logic_vector(63 downto 0);
 	TS_REG : out std_logic_vector(228 downto 0)
 );
@@ -138,6 +141,8 @@ signal ram_oe_n : std_logic;
 -- video
 signal vid_a_bus : std_logic_vector(13 downto 0);
 signal vid_rd : std_logic;
+signal vid_hc : std_logic_vector(9 downto 0);
+signal vid_vc : std_logic_vector(8 downto 0);
 signal vid_do_bus : std_logic_vector(7 downto 0);
 signal vid_int_n : std_logic;
 signal vid_int_ack : std_logic := '0';
@@ -152,7 +157,7 @@ signal lvl : std_logic_vector(2 downto 0);
 signal mcu_busy, mcu_hold : std_logic;
 signal zero128 : std_logic_vector(127 downto 0) := (others => '0');
 signal sw_regs : std_logic_vector(10*8-1 downto 0);
-signal kbd, kbd_f : std_logic_vector(55 downto 0);
+signal kbd, kbd_f, kbd_mcu : std_logic_vector(55 downto 0);
 signal btns : std_logic_vector(5 downto 0);
 signal ms_x8, ms_y8, ms_z8, ms_b8 : std_logic_vector(7 downto 0);
 signal ms_wr : std_logic;
@@ -214,6 +219,12 @@ signal sd_wdata, sd_rdata : std_logic_vector(15 downto 0);
 signal ay_bdir_m, ay_bc_m : std_logic;
 signal ay_di_m : std_logic_vector(7 downto 0);
 signal ts_busy, ts_test_show, sd_cal_ok : std_logic;
+-- GUI
+signal gui_rst, gui_ld_wr, gui_hit, gui_goto, gui_resume, gui_hold, gui_kcap : std_logic;
+signal gui_ix : std_logic_vector(3 downto 0);
+signal gui_slot, gui_rtc_a, gui_rtc_do : std_logic_vector(7 downto 0);
+signal st_oldest, st_newest, snap_cnt, snap_slot : std_logic_vector(7 downto 0);
+signal st_empty, st_live : std_logic;
 signal sd_cal_pass : std_logic_vector(7 downto 0);
 signal ts_test_res : std_logic_vector(1 downto 0);
 signal border : std_logic_vector(2 downto 0);
@@ -362,6 +373,8 @@ port map (
 	A 					=> vid_a_bus,
 	VID_RD 			=> vid_rd,
 	VID_ALT			=> open,
+	HC_O				=> vid_hc,
+	VC_O				=> vid_vc,
 	RGB 				=> vid_rgb3,
 	I 					=> vid_i,
 	HSYNC 			=> RGB_HS,
@@ -382,11 +395,12 @@ border <= port_xxfe_reg(2 downto 0) when ts_test_show = '0' else
 			 "011" when ts_test_res = "10" else
 			 "110";
 
--- the palette of Profi's video.vhd: a colour bit is level 4 of 7, 6 with BRIGHT
-vid_r <= vid_rgb3(2);
-vid_g <= vid_rgb3(1);
-vid_b <= vid_rgb3(0);
-lvl <= "110" when vid_i = '1' else "100";
+-- the palette of Profi's video.vhd: a colour bit is level 4 of 7, 6 with BRIGHT; the GUI window over it (a point
+-- of the window: colour index bit 0 B, 1 R, 2 G, 3 bright)
+vid_r <= gui_ix(1) when gui_hit = '1' else vid_rgb3(2);
+vid_g <= gui_ix(2) when gui_hit = '1' else vid_rgb3(1);
+vid_b <= gui_ix(0) when gui_hit = '1' else vid_rgb3(0);
+lvl <= "110" when (gui_hit = '1' and gui_ix(3) = '1') or (gui_hit = '0' and vid_i = '1') else "100";
 RGB <= (lvl and (vid_r & vid_r & vid_r)) & (lvl and (vid_g & vid_g & vid_g)) & (lvl and (vid_b & vid_b & vid_b));
 VMODE <= "0000";
 
@@ -399,7 +413,7 @@ generic map(
 	ENABLE_OSD => 1,
 	ENABLE_IMG => 0,
 	ENABLE_PORTS => "0000",
-	ENABLE_RTC => 0,
+	ENABLE_RTC => 1,
 	ENABLE_AUX => 0,
 	ENABLE_FT => 0,
 	ENABLE_SD2 => 0
@@ -425,7 +439,7 @@ port map(
 	RELOAD_REQ => '0',
 	RELOAD_CORE => x"00",
 
-	KBD => kbd, KBD_WR => open,
+	KBD => kbd_mcu, KBD_WR => open,
 	PS2_CODE => open, PS2_KIND => open, PS2_WR => open,
 	MS_X => ms_x8, MS_Y => ms_y8, MS_Z => ms_z8, MS_B => ms_b8, MS_WR => ms_wr,
 	JOY_L => open, JOY_R => open, JOY_WR => open,
@@ -455,7 +469,7 @@ port map(
 	PORT_IN_DATA => x"00000000", PORT_IN_WR => "0000",
 	PORT_IN_FULL => open, PORT_CFG => zero128, PORT_STAT => open, PORT_STAT_WR => open,
 
-	RTC_A => x"00",
+	RTC_A => gui_rtc_a,
 	RTC_DI => x"00",
 	RTC_CS => '0',
 	RTC_WR_N => '1',
@@ -463,7 +477,7 @@ port map(
 	MATRIX_CMD_WR => '0',
 	DEBUG_ADDR => x"0000",
 	DEBUG_DATA => x"0000",
-	RTC_DO => open,
+	RTC_DO => gui_rtc_do,
 
 	FT_SPI_ON => open, FT_VGA_ON => open, FT_RESET => open, FT_SCK => open, FT_MOSI => open,
 	FT_MISO => '1', FT_CS_N => open,
@@ -499,7 +513,7 @@ ts_on <= sw_regs(5*8) when SIM = 0 else SIM_TS;
 ts_period <= sw_regs(6*8+2 downto 6*8) when SIM = 0 else "000";
 ts_back <= sw_regs(7*8) when SIM = 0 else SIM_BACK;
 ts_fwd <= sw_regs(8*8) when SIM = 0 else SIM_FWD;
-ts_rw_pause <= sw_regs(9*8) when SIM = 0 else '0';
+ts_rw_pause <= sw_regs(9*8) when SIM = 0 else SIM_RWP;
 
 -- a reset when DivMMC is switched in the OSD
 process (clk_bus_i)
@@ -517,11 +531,15 @@ divmmc_en <= kb_divmmc_en;
 -- ------------------------------------------------------------------------------------------------- keyboard, mouse
 -- F1..F12 (USB #3A..#45) never reach the Spectrum keyboard: F9 / F10 / F11 / F12 are OSD keys (they came out as
 -- I / J, the Profi entries of the key map)
+-- the keyboard report of the MCU (simulation: of the test bench)
+kbd <= kbd_mcu when SIM = 0 else SIM_KBD;
+
+-- the GUI may take the keyboard (kbd_capture): then no key reaches the Spectrum
 G_KF: for i in 1 to 6 generate
-	kbd_f(i*8+7 downto i*8) <= x"00" when kbd(i*8+7 downto i*8) >= x"3A" and kbd(i*8+7 downto i*8) <= x"45"
-										 else kbd(i*8+7 downto i*8);
+	kbd_f(i*8+7 downto i*8) <= x"00" when (kbd(i*8+7 downto i*8) >= x"3A" and kbd(i*8+7 downto i*8) <= x"45") or
+										 gui_kcap = '1' else kbd(i*8+7 downto i*8);
 end generate;
-kbd_f(7 downto 0) <= kbd(7 downto 0);
+kbd_f(7 downto 0) <= x"00" when gui_kcap = '1' else kbd(7 downto 0);
 
 U6: entity work.hid_parser
 generic map(
@@ -531,7 +549,7 @@ generic map(
 port map (
 	CLK 				=> clk_bus_i,
 	RESET 			=> areset_i,
-	KB_STATUS 		=> kbd(7 downto 0),
+	KB_STATUS 		=> kbd_f(7 downto 0),
 	KB_DAT0 			=> kbd_f(15 downto 8),
 	KB_DAT1 			=> kbd_f(23 downto 16),
 	KB_DAT2 			=> kbd_f(31 downto 24),
@@ -764,6 +782,16 @@ port map (
 	pause				=> kb_pause,
 	rw_pause			=> ts_rw_pause,
 	hold				=> ts_hold,
+	gui_goto			=> gui_goto,
+	gui_slot			=> gui_slot,
+	gui_resume		=> gui_resume,
+	gui_hold			=> gui_hold,
+	st_oldest		=> st_oldest,
+	st_newest		=> st_newest,
+	st_empty			=> st_empty,
+	st_live			=> st_live,
+	snap_cnt			=> snap_cnt,
+	snap_slot		=> snap_slot,
 	dma_req			=> dma_req,
 	dma_we			=> dma_we,
 	dma_a				=> dma_a,
@@ -825,6 +853,48 @@ port map (
 	sdr_ras_n		=> SDR_RAS_N,
 	sdr_cas_n		=> SDR_CAS_N,
 	sdr_we_n			=> SDR_WE_N
+);
+
+-- ------------------------------------------------------------------------------------------------- GUI
+-- its program: the ROM item of core.json at #400000 (loader kind 0, addresses #400000..#7FFFFF; memory.vhd takes
+-- only those below #200000); its CPU waits in reset while the MCU loads
+gui_rst <= (areset_i or mcu_busy or loader_act) when SIM = 0 else areset_i;
+gui_ld_wr <= ld_wr when ld_kind = "00" and ld_addr(31 downto 22) = "0000000001" and SIM = 0 else '0';
+
+U14: entity work.gui_soc
+generic map (
+	SIM				=> SIM
+)
+port map (
+	clk				=> clk_bus_i,
+	rst				=> gui_rst,
+	ld_wr				=> gui_ld_wr,
+	ld_a				=> ld_addr(13 downto 0),
+	ld_d				=> ld_data,
+	clk_v				=> clk_rgb_i,
+	hc					=> vid_hc,
+	vc					=> vid_vc,
+	ovl_hit			=> gui_hit,
+	ovl_ix			=> gui_ix,
+	kbd				=> kbd,
+	int_n				=> vid_int_n,
+	ts_oldest		=> st_oldest,
+	ts_newest		=> st_newest,
+	ts_pos			=> ts_dbg_pos,
+	ts_empty			=> st_empty,
+	ts_live			=> st_live,
+	ts_on				=> ts_on,
+	ts_busy			=> ts_busy,
+	ts_held			=> ts_hold,
+	ts_snap_cnt		=> snap_cnt,
+	ts_snap_slot	=> snap_slot,
+	ts_goto			=> gui_goto,
+	ts_goto_slot	=> gui_slot,
+	ts_resume		=> gui_resume,
+	gui_hold			=> gui_hold,
+	kbd_capture		=> gui_kcap,
+	rtc_a				=> gui_rtc_a,
+	rtc_do			=> gui_rtc_do
 );
 
 -- ------------------------------------------------------------------------------------------------- CPU data bus

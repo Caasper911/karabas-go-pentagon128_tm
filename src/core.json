@@ -1,7 +1,7 @@
 {
     "id": "p128ts",
     "name": "Pentagon 128 TS",
-    "build": "26120102",
+    "build": "26120103",
     "visible": true,
     "type": "osd",
     "order": 44,
@@ -9,7 +9,8 @@
     "roms": [
     {"filename": "roms/128_std.rom", "address": 1048576},
     {"filename": "roms/basic48_128_std.rom", "address": 1064960},
-    {"filename": "roms/esxdos090.bin", "address": 1310720}
+    {"filename": "roms/esxdos090.bin", "address": 1310720},
+    {"filename": "fw/gui.bin", "address": 4194304}
     ],
     "boards": {
         "minig": {"bitstream": "karabas_minig.bin", "link": 2}

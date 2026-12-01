@@ -92,6 +92,7 @@ architecture RTL of memory is
 	signal sram_rd, sram_wr, sram_wr_n, md_oe : std_logic;
 	signal dma_go : std_logic;
 	signal dma_wr_r : std_logic := '0';
+	signal ld_sram : std_logic;
 	signal clk_bus_n : std_logic;
 
 begin
@@ -122,6 +123,9 @@ begin
 
 	-- no DMA access in the clock after a DMA write: /WE rises at the clock edge where the address and the data of
 	-- the next access change (no hold time margin; the CPU never writes in two clocks in a row)
+	-- the loader writes the SRAM only below #200000 (the GUI program of core.json is at #400000)
+	ld_sram <= '1' when LOADER_A(31 downto 21) = "00000000000" else '0';
+
 	dma_go <= DMA_REQ and not LOADER_ACT and not vid_slot and not ENA_CPU and not dma_wr_r;
 	DMA_ACK <= dma_go;
 	DMA_Q <= MD(7 downto 0);
@@ -140,7 +144,7 @@ begin
 				  '1' when N_MREQ = '0' and N_RD = '0' and ENA_CPU = '1' else
 				  '0';
 
-	sram_wr <= LOADER_WR when LOADER_ACT = '1' and LOADER_A(31) = '0' else
+	sram_wr <= LOADER_WR when LOADER_ACT = '1' and ld_sram = '1' else
 				  '0' when LOADER_ACT = '1' else
 				  DMA_WE when dma_go = '1' else
 				  '1' when (is_ram = '1' or is_ram_divmmc = '1') and N_WR = '0' and ENA_CPU = '1' else
@@ -169,7 +173,7 @@ begin
 	N_MWR(1) <= '1';
 
 	-- MD is driven in every write cycle of the CPU or the loader, except in a video slot (the SRAM drives it then)
-	md_oe <= (LOADER_WR and not LOADER_A(31)) when LOADER_ACT = '1' else
+	md_oe <= (LOADER_WR and ld_sram) when LOADER_ACT = '1' else
 				'0' when vid_slot = '1' else
 				DMA_WE when dma_go = '1' else
 				not (N_MREQ or N_WR);
