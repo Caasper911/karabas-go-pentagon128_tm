@@ -140,6 +140,13 @@ static void stamp(int slot)
 }
 
 /* ------------------------------------------------------------------------------------------- the panel drawn */
+#define CORNER 5
+static int dash(int i, int n)
+{
+	if (i < CORNER || i >= n - CORNER) return 1;
+	return ((i - CORNER) & 3) >= 2;
+}
+
 /* The background is transparent: the border of the machine shows through. The colours of the points are chosen
    against the border colour: black on a light border (green, cyan, yellow, white), white on a dark one; the text
    has an outline of the other one, the marker an accent colour unlike the border. */
@@ -155,11 +162,12 @@ static void draw(uint32_t ts0)
 	char buf[10];
 
 	fill(C_NONE);
-	/* the dashed frame around the window */
+	/* the dashed frame around the window: a solid L of 5 points at each corner, between them 2 points off, 2 on,
+	   ..., 2 off: (256 - 10) and (32 - 10) are both 2 + 4n, so every side is the mirror of itself */
 	for (int x = 0; x < 256; x++)
-		if ((x & 3) < 2) { put(x, 0, fg); put(x, WIN_H - 1, fg); }
+		if (dash(x, 256)) { put(x, 0, fg); put(x, WIN_H - 1, fg); }
 	for (int y = 0; y < WIN_H; y++)
-		if ((y & 3) < 2) { put(0, y, fg); put(255, y, fg); }
+		if (dash(y, WIN_H)) { put(0, y, fg); put(255, y, fg); }
 
 	if (count) {
 		buf[0] = '#';

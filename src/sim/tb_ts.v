@@ -249,8 +249,8 @@ module tb_ts;
 		wait (nframe == 5); key(0);
 		wait (nframe == 7);
 		#10000000;
-		kbd = 56'h50 << 8;                       // Left: the key in KB_DAT0 (bits 15..8)
-		#3000000;
+		kbd = 56'h50 << 8;                       // Left: the key in KB_DAT0 (bits 15..8), held 2 frames (the
+		#40000000;                               // GUI looks at the keys once a frame)
 		kbd = 56'd0;
 		$display("tb_ts: key Left at %0t", $time);
 	end else if (SELFTEST) begin
