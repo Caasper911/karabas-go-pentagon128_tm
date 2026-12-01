@@ -95,6 +95,7 @@ module ts_engine #(
 	input  wire         idle_stop,           // OSD "Idle stop": no automatic snapshots after IDLE_N of them without input
 	input  wire         activity,            // a clock: keyboard / mouse input
 	output wire         idle,                // the automatic snapshots are stopped (no input)
+	output wire         frozen,              // the CPU is held now (the GUI takes the keyboard only then)
 	input  wire         rw_pause,            // OSD "Pause on rewind": hold the CPU while F9 / F10 are being pressed
 	output wire         hold,                // the CPU is held by the pause, rw_pause or the GUI (mute the sound)
 
@@ -152,6 +153,8 @@ module ts_engine #(
 	reg        due;
 	reg [11:0] period_f;
 	reg [5:0]  idle_n;                       // automatic snapshots since the last input
+	reg [3:0]  frz_n;                        // frames waited for T0 (S_FRZ)
+	assign frozen = freeze;
 	assign idle = idle_stop && (idle_n >= IDLE_N);
 
 	always @* case (ts_period)
@@ -420,7 +423,8 @@ module ts_engine #(
 			if (sd_ready)
 				st <= S_IDLE;
 
-		S_IDLE:
+		S_IDLE: begin
+			frz_n <= 4'd0;
 			if (!sd_idle) begin
 				// a burst of an aborted job still runs: wait
 			end else if (back_p || fwd_p || goto_p || (due && !paused)) begin
@@ -470,6 +474,7 @@ module ts_engine #(
 				else
 					freeze <= 1'b0;                        // paused off
 			end
+		end
 
 		S_FRZ:
 			// T0: a clock between two T states, at a boundary, not with DivMMC paged in. An automatic snapshot
@@ -487,6 +492,13 @@ module ts_engine #(
 				st <= S_PF;
 			end else if (op == OP_PAUSE && !paused)
 				st <= S_IDLE;
+			else if (op != OP_PAUSE && frz_n == 4'd10) begin
+				// no moment in 10 frames (DivMMC paged in: esxDOS runs; or a very long instruction): give up; an
+				// automatic snapshot waits for the next period, F9 / F10 / goto end with their hold
+				hold_f <= 8'd0;
+				st <= S_IDLE;
+			end else if (int_r && !int_n)
+				frz_n <= frz_n + 1'b1;
 
 		S_PF:
 			// the first T state after T0 (held, or run by an automatic snapshot): the frame position of the state

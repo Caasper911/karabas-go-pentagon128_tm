@@ -1,12 +1,12 @@
 /* The GUI of the timeshift core (runs on the VexRiscv of gui_soc, rv32i).
  *
  * The timeline panel in the top border (256 x 40 points, 2 lines above the paper):
- *   line 1:   the number of the marked snapshot from the oldest / the snapshots in the ring, its date (mm.dd.yy) and
- *             time (by the RTC of the MCU, taken when the snapshot was made)
+ *   line 1:   the number of the marked snapshot from the oldest / the snapshots in the ring, its time (by the RTC
+ *             of the MCU, taken when the snapshot was made), LAST and the time of the newest
  *   timeline: a point per snapshot inside the dashed frame, the newest at the right end, a long tick every tenth
  *             from the newest; 251 columns: older snapshots fall off the left end, the marker stops there (the number
  *             still goes on down)
- *   line 2:   LAST and the time of the newest snapshot
+ *   line 2:   "Snapshots timeline"
  * Shown while the GUI is active (the machine held after Win + Left / Right with "Pause on rewind"). With the OSD item
  * "Timeline always" a quiet strip stays on otherwise: no text, no frame, the SDRAM slots (a column per slot, the
  * used ones and the slot written last), so the writing is seen going round the ring (the machine runs, the keys
@@ -181,20 +181,6 @@ static void fmt_time(char *d, int slot)
 	d = bcd2(d, t_s[slot]); *d = 0;
 }
 
-/* "mm.dd.yy hh:mm:ss" */
-static void fmt_datetime(char *d, int slot)
-{
-	if (!t_ok[slot]) {
-		const char *u = "--.--.-- --:--:--";
-		for (int i = 0; i < 18; i++) d[i] = u[i];
-		return;
-	}
-	d = bcd2(d, t_mo[slot]); *d++ = '.';
-	d = bcd2(d, t_dd[slot]); *d++ = '.';
-	d = bcd2(d, t_yy[slot]); *d++ = ' ';
-	fmt_time(d, slot);
-}
-
 /* ------------------------------------------------------------------------------------------- the panel */
 #define CORNER 5
 /* the dashed frame: a solid L of 5 points at each corner, between them 2 off, 2 on, ..., 2 off; 256 - 10 and 40 - 10
@@ -242,19 +228,20 @@ static void draw(uint32_t ts0, int border, int marker)
 		if (dash(y, WIN_H)) { put(0, y, fg); put(255, y, fg); }
 
 	if (count) {
-		/* line 1: #nnn/ccc and the date and time of the marked snapshot (the newest without the marker) */
+		/* line 1: #nnn/ccc, the time of the marked snapshot, LAST and the time of the newest */
 		buf[0] = '#';
-		if (marker) dec3(buf + 1, idx + 1); else { buf[1] = buf[2] = buf[3] = '-'; }
+		dec3(buf + 1, idx + 1);
 		buf[4] = '/';
 		dec3(buf + 5, count);
 		buf[8] = 0;
 		text(5, 3, buf, fg, ol);
-		fmt_datetime(buf, mark);
-		text(251 - 8 * len(buf), 3, buf, fg, ol);
-		/* line 2: the time of the newest */
+		fmt_time(buf, mark);
+		text(76, 3, buf, fg, ol);
 		buf[0] = 'L'; buf[1] = 'A'; buf[2] = 'S'; buf[3] = 'T'; buf[4] = ' ';
 		fmt_time(buf + 5, newest);
-		text(251 - 8 * len(buf), 29, buf, fg, ol);
+		text(251 - 8 * len(buf), 3, buf, fg, ol);
+		/* line 2: the title */
+		text(5, 29, "Snapshots timeline", fg, ol);
 	}
 
 	/* the timeline: column of snapshot i (0 = the oldest) = XR - (count - 1 - i), drawn from XL on */
@@ -355,18 +342,18 @@ int main(void)
 			drawn = 0xFFFFFFFFu;
 		}
 
-		int held = (ts0 & TS0_HELD) != 0;
+		int held = (ts0 & TS0_HELD) != 0;   /* the machine is to be held (it may still run: esxDOS) */
 		int fkey = win_down() && (key_down(K_LEFT) || key_down(K_RIGHT));   /* Win + Left / Right: back / forward */
 		if (!open) {
 			/* active when the machine gets held with snapshots in the ring (Win + Left / Right with "Pause on rewind"), or
 			   at Win + Left / Right while held */
-			if (held && !(ts0 & TS0_EMPTY) && (!was_held || fkey)) {
+			if (held && (ts0 & TS0_FROZEN) && !(ts0 & TS0_EMPTY) && (!was_held || fkey)) {
 				open = 1;
 				idle = 0;
 				rep_code = 0;
 			}
 		}
-		was_held = held;
+		was_held = held && (ts0 & TS0_FROZEN);
 
 		int visible = open || (always && !(ts0 & TS0_EMPTY));
 		R_CTRL = (visible ? CTRL_WIN : 0) | (open ? CTRL_KCAP | CTRL_HOLD : 0);

@@ -29,6 +29,7 @@
 #define TS0_BUSY  0x08
 #define TS0_HELD  0x10
 #define TS0_IDLE  0x20   /* the automatic snapshots stopped ("Idle stop") */
+#define TS0_FROZEN 0x40  /* the CPU of the machine is held now */
 
 #define CMD_GOTO   0x100
 #define CMD_RESUME 0x200

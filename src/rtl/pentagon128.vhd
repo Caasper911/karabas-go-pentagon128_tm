@@ -199,7 +199,7 @@ signal cpu_cen, cpu_bound : std_logic;
 signal cpu_reg, ts_dir : std_logic_vector(228 downto 0);
 signal ts_freeze, ts_cpu_rst, ts_dirset : std_logic;
 signal ts_on, ts_back, ts_fwd, ts_rw_pause, ts_hold : std_logic;
-signal ts_idle_stop, ts_activity, ts_idle : std_logic;
+signal ts_idle_stop, ts_activity, ts_idle, ts_frozen : std_logic;
 signal kbd_r : std_logic_vector(55 downto 0) := (others => '0');
 signal ts_period : std_logic_vector(2 downto 0);
 signal ts_ld_ports, ts_ld_sd_cs_n : std_logic;
@@ -518,13 +518,14 @@ ts_fwd <= sw_regs(8*8) when SIM = 0 else SIM_FWD;
 ts_rw_pause <= '1' when SIM = 0 else SIM_RWP;   -- "Pause on rewind" is always on (no OSD item any more)
 ts_idle_stop <= sw_regs(9*8) when SIM = 0 else '0';
 
--- activity for "Idle stop": a change of the keyboard report, a mouse report
+-- activity for "Idle stop": a change of the keyboard report, a mouse report, Back / Forward (the MCU may keep
+-- the keys of its hotkeys from the report)
 process (clk_bus_i)
 begin
 	if rising_edge(clk_bus_i) then
 		kbd_r <= kbd;
 		ts_activity <= '0';
-		if kbd_r /= kbd or ms_wr = '1' then
+		if kbd_r /= kbd or ms_wr = '1' or ts_back = '1' or ts_fwd = '1' then   -- Win + Left / Right too
 			ts_activity <= '1';
 		end if;
 	end if;
@@ -792,6 +793,7 @@ port map (
 	idle_stop		=> ts_idle_stop,
 	activity			=> ts_activity,
 	idle				=> ts_idle,
+	frozen			=> ts_frozen,
 	hold				=> ts_hold,
 	gui_goto			=> gui_goto,
 	gui_slot			=> gui_slot,
@@ -900,6 +902,7 @@ port map (
 	ts_busy			=> ts_busy,
 	ts_held			=> ts_hold,
 	ts_idle			=> ts_idle,
+	ts_frozen		=> ts_frozen,
 	ts_snap_cnt		=> snap_cnt,
 	ts_snap_slot	=> snap_slot,
 	ts_goto			=> gui_goto,

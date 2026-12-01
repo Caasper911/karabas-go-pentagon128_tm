@@ -1,7 +1,7 @@
 {
     "id": "p128ts",
     "name": "Pentagon 128 TS",
-    "build": "26120110",
+    "build": "26120111",
     "visible": true,
     "type": "osd",
     "order": 44,
@@ -22,7 +22,7 @@
     {"type": "-"},
     {"type": "N", "index": 2, "name": "Pause", "options": ["Off", "On"], "default": 0, "hotkey": "Menu+P"},
     {"type": "T", "index": 4, "name": "Reset", "hotkey": "F12"},
-    {"type": "T", "index": 3, "name": "NMI (esxDOS)", "hotkey": "F11"},
+    {"type": "T", "index": 3, "name": "NMI (ESXDOS)", "hotkey": "F11"},
     {"type": "-"},
     {"type": "S", "index": 0, "name": "PSG Mix", "options": ["AY ABC", "AY ACB", "AY Mono", "YM ABC", "YM ACB", "YM Mono"], "default": 0, "hotkey": "Menu+F7"},
 
