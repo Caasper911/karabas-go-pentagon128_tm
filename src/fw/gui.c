@@ -7,7 +7,7 @@
  *             from the newest; 251 columns: older snapshots fall off the left end, the marker stops there (the number
  *             still goes on down)
  *   line 2:   LAST and the time of the newest snapshot
- * Shown while the GUI is active (the machine held after F9 / F10 with "Pause on rewind"). With the OSD item
+ * Shown while the GUI is active (the machine held after Win + Left / Right with "Pause on rewind"). With the OSD item
  * "Timeline always" a quiet strip stays on otherwise: no text, no frame, the SDRAM slots (a column per slot, the
  * used ones and the slot written last), so the writing is seen going round the ring (the machine runs, the keys
  * are the Spectrum's).
@@ -283,8 +283,12 @@ static void draw(uint32_t ts0, int border, int marker)
 }
 
 /* ------------------------------------------------------------------------------------------- keys */
-enum { K_LEFT = 0x50, K_RIGHT = 0x4F, K_UP = 0x52, K_DOWN = 0x51, K_ENTER = 0x28, K_ESC = 0x29, K_F9 = 0x42,
-       K_F10 = 0x43 };
+enum { K_LEFT = 0x50, K_RIGHT = 0x4F, K_UP = 0x52, K_DOWN = 0x51, K_ENTER = 0x28, K_ESC = 0x29 };
+
+static int win_down(void)                  /* Win (GUI) held: the keys are OSD hotkeys (Win + Left / Right) */
+{
+	return (R_KBD0 & 0x88) != 0;
+}
 
 static int key_down(int code)
 {
@@ -300,7 +304,7 @@ static int key_down(int code)
 static int rep_code, rep_n;
 static int pressed(int code)
 {
-	if (!key_down(code)) {
+	if (!key_down(code) || win_down()) {
 		if (rep_code == code) rep_code = 0;
 		return 0;
 	}
@@ -352,10 +356,10 @@ int main(void)
 		}
 
 		int held = (ts0 & TS0_HELD) != 0;
-		int fkey = key_down(K_F9) || key_down(K_F10);
+		int fkey = win_down() && (key_down(K_LEFT) || key_down(K_RIGHT));   /* Win + Left / Right: back / forward */
 		if (!open) {
-			/* active when the machine gets held with snapshots in the ring (F9 / F10 with "Pause on rewind"), or
-			   at F9 / F10 while held */
+			/* active when the machine gets held with snapshots in the ring (Win + Left / Right with "Pause on rewind"), or
+			   at Win + Left / Right while held */
 			if (held && !(ts0 & TS0_EMPTY) && (!was_held || fkey)) {
 				open = 1;
 				idle = 0;
@@ -400,7 +404,7 @@ int main(void)
 			target = -1;
 
 		if (target >= 0 || close || fkey || key_down(K_LEFT) || key_down(K_RIGHT) || key_down(K_UP) ||
-		    key_down(K_DOWN))
+		    key_down(K_DOWN))                    /* any of them (with Win too) keeps the panel */
 			idle = 0;
 		else if (++idle >= IDLE_F)
 			close = 1;

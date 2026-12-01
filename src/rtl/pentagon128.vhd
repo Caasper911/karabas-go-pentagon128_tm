@@ -159,6 +159,7 @@ signal zero128 : std_logic_vector(127 downto 0) := (others => '0');
 signal sw_regs : std_logic_vector(11*8-1 downto 0);
 signal gui_osd : std_logic_vector(7 downto 0);
 signal kbd, kbd_f, kbd_mcu : std_logic_vector(55 downto 0);
+signal kbd_win : std_logic;
 signal btns : std_logic_vector(5 downto 0);
 signal ms_x8, ms_y8, ms_z8, ms_b8 : std_logic_vector(7 downto 0);
 signal ms_wr : std_logic;
@@ -178,9 +179,7 @@ signal ms_b : std_logic_vector(2 downto 0);
 -- OSD switches
 signal kb_psg_type : std_logic;
 signal kb_psg_mix : std_logic_vector(1 downto 0);
-signal kb_divmmc_en, kb_pause, kb_nmi, kb_reset : std_logic;
-signal prev_divmmc_en : std_logic := '0';
-signal divmmc_reset : std_logic := '0';
+signal kb_pause, kb_nmi, kb_reset : std_logic;
 
 -- AY
 signal ay_bdir, ay_bc : std_logic;
@@ -286,7 +285,7 @@ loa <= cpu_a_bus(7 downto 0);
 
 -- the MCU holds the machine in reset until it has loaded the ROMs and the OSD settings (BUSY)
 mcu_hold <= (mcu_busy or btns(0)) when SIM = 0 else '0';
-reset <= areset_i or kb_reset or mcu_hold or loader_act or divmmc_reset;
+reset <= areset_i or kb_reset or mcu_hold or loader_act;
 
 process (clk_bus_i)
 begin
@@ -499,14 +498,13 @@ begin
 	end if;
 end process;
 
--- OSD items (core.json): 0 PSG Mix, 1 DivMMC, 2 Pause, 3 NMI, 4 Reset, 5 Timeshift, 6 Period, 7 Back (F9),
--- 8 Forward (F10), 9 Pause on rewind, 10 Timeline always
+-- OSD switches (core.json, the items on pages): 0 PSG Mix, 1 (not used: DivMMC was), 2 Pause, 3 NMI, 4 Reset,
+-- 5 Timeshift, 6 Period, 7 Back (Win + Left), 8 Forward (Win + Right), 9 Pause on rewind, 10 Timeline always
 kb_psg_type <= '1' when sw_regs(2 downto 0) >= "011" else '0';
 with sw_regs(2 downto 0) select kb_psg_mix <=
 	"00" when "000" | "011", -- ABC
 	"01" when "001" | "100", -- ACB
 	"10" when others;        -- mono
-kb_divmmc_en <= sw_regs(1*8) when SIM = 0 else '0';   -- simulation: no SD card, no esxDOS
 kb_pause <= sw_regs(2*8) when SIM = 0 else '0';
 kb_nmi <= sw_regs(3*8) when SIM = 0 else '0';
 kb_reset <= sw_regs(4*8) when SIM = 0 else '0';
@@ -517,18 +515,8 @@ ts_fwd <= sw_regs(8*8) when SIM = 0 else SIM_FWD;
 ts_rw_pause <= sw_regs(9*8) when SIM = 0 else SIM_RWP;
 gui_osd <= "0000000" & sw_regs(10*8) when SIM = 0 else x"00";
 
--- a reset when DivMMC is switched in the OSD
-process (clk_bus_i)
-begin
-	if rising_edge(clk_bus_i) then
-		divmmc_reset <= '0';
-		if prev_divmmc_en /= kb_divmmc_en then
-			divmmc_reset <= '1';
-			prev_divmmc_en <= kb_divmmc_en;
-		end if;
-	end if;
-end process;
-divmmc_en <= kb_divmmc_en;
+-- DivMMC is always on (simulation: off, no SD card, no esxDOS); OSD switch 1 is not used any more
+divmmc_en <= '1' when SIM = 0 else '0';
 
 -- ------------------------------------------------------------------------------------------------- keyboard, mouse
 -- F1..F12 (USB #3A..#45) never reach the Spectrum keyboard: F9 / F10 / F11 / F12 are OSD keys (they came out as
@@ -536,12 +524,14 @@ divmmc_en <= kb_divmmc_en;
 -- the keyboard report of the MCU (simulation: of the test bench)
 kbd <= kbd_mcu when SIM = 0 else SIM_KBD;
 
--- the GUI may take the keyboard (kbd_capture): then no key reaches the Spectrum
+-- the GUI may take the keyboard (kbd_capture): then no key reaches the Spectrum; nor does any with Win held
+-- (bits 3 / 7 of the modifiers: the OSD hotkeys Win + Left / Right, Win + P ...)
+kbd_win <= kbd(3) or kbd(7);
 G_KF: for i in 1 to 6 generate
 	kbd_f(i*8+7 downto i*8) <= x"00" when (kbd(i*8+7 downto i*8) >= x"3A" and kbd(i*8+7 downto i*8) <= x"45") or
-										 gui_kcap = '1' else kbd(i*8+7 downto i*8);
+										 gui_kcap = '1' or kbd_win = '1' else kbd(i*8+7 downto i*8);
 end generate;
-kbd_f(7 downto 0) <= x"00" when gui_kcap = '1' else kbd(7 downto 0);
+kbd_f(7 downto 0) <= x"00" when gui_kcap = '1' or kbd_win = '1' else kbd(7 downto 0);
 
 U6: entity work.hid_parser
 generic map(

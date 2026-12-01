@@ -49,7 +49,7 @@ karabas-go-core-zx3d (а тот — из Profi), без zx3d, экрана 16 ц
 | `#xxFF` | атрибут под лучом |
 | `#E3` / `#E7` / `#EB` | DivMMC |
 
-Клавиатура: коды F1..F12 до `hid_parser` не доходят (F9–F12 — клавиши OSD); таблица раскладки строится функцией
+Клавиатура: коды F1..F12 до `hid_parser` не доходят (F11 / F12 — клавиши OSD), как и всё с нажатым Win; таблица раскладки строится функцией
 `km_entry` с переменными `profi` / `sh` (как константы из параметров XST, похоже, вычислил их один раз: F9 / F10
 печатали I / J — строки Profi).
 
@@ -190,19 +190,25 @@ LAST и время последнего. Фон прозрачный (виден
 
 ## OSD (`core.json`)
 
-| № | Пункт | Клавиша |
-|---|---|---|
-| 0 | PSG Mix | Menu+F7 |
-| 1 | DivMMC Off / On | Menu+D |
-| 2 | Pause | Menu+P |
-| 3 | NMI | F11 |
-| 4 | Reset | F12 |
-| 5 | Timeshift Off / On | Menu+T |
-| 6 | TS Period: 0,2, 0,5, 1, 2, 5, 10, 30, 60 с (по умолчанию 2 с) | |
-| 7 | Snapshot back | F9 |
-| 8 | Snapshot fwd | F10 |
-| 9 | Pause on rewind: Off / On (по умолчанию On) | |
-| 10 | Timeline always: Off / On | |
+Страницы как в karabas-go-core-nanomig (`page`, пункты `M` открывают страницы); номера переключателей (`index`) явные и
+не зависят от порядка в меню.
+
+| Переключатель | Пункт | Страница | Клавиша |
+|---|---|---|---|
+| 2 | Pause | главная | Menu+P |
+| 4 | Reset | главная | F12 |
+| 5 | Timeshift Off / On | Timeshift | Menu+T |
+| 6 | Period: 0,2 .. 60 с | Timeshift | |
+| 7 | Back | Timeshift | Win+← (Menu+Left) |
+| 8 | Forward | Timeshift | Win+→ (Menu+Right) |
+| 9 | Pause on rewind | Timeshift | |
+| 10 | Timeline always | Timeshift | |
+| 0 | PSG Mix | Machine | Menu+F7 |
+| 3 | NMI (esxDOS) | Machine | F11 |
+| 1 | (не используется: был DivMMC, теперь он всегда включён) | | |
+
+Прошивка MCU передаёт в ядро и клавиши горячих комбинаций: пока нажат Win (биты 3 / 7 модификаторов), ни одна клавиша
+не доходит до Spectrum, и GUI не считает стрелки с Win своими шагами.
 
 ## Моделирование
 
