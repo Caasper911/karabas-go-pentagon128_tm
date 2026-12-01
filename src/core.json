@@ -1,7 +1,7 @@
 {
     "id": "p128ts",
     "name": "Pentagon 128 TS",
-    "build": "26120108",
+    "build": "26120109",
     "visible": true,
     "type": "osd",
     "order": 44,
@@ -16,20 +16,19 @@
         "minig": {"bitstream": "karabas_minig.bin", "link": 2}
     },
     "osd": [
+    {"type": "T", "index": 7, "name": "Back", "hotkey": "Menu+Left"},
+    {"type": "T", "index": 8, "name": "Forward", "hotkey": "Menu+Right"},
+    {"type": "-"},
     {"type": "N", "index": 2, "name": "Pause", "options": ["Off", "On"], "default": 0, "hotkey": "Menu+P"},
     {"type": "T", "index": 4, "name": "Reset", "hotkey": "F12"},
+    {"type": "T", "index": 3, "name": "NMI (esxDOS)", "hotkey": "F11"},
     {"type": "-"},
-    {"type": "M", "name": "Timeshift", "open": 1},
-    {"type": "M", "name": "Machine", "open": 2},
+    {"type": "S", "index": 0, "name": "PSG Mix", "options": ["AY ABC", "AY ACB", "AY Mono", "YM ABC", "YM ACB", "YM Mono"], "default": 0, "hotkey": "Menu+F7"},
+    {"type": "-"},
+    {"type": "M", "name": "Rewind", "open": 1},
 
-    {"type": "S", "index": 5, "name": "Timeshift", "options": ["Off", "On"], "default": 1, "hotkey": "Menu+T", "page": 1},
+    {"type": "S", "index": 5, "name": "Rewind", "options": ["Off", "On"], "default": 1, "hotkey": "Menu+T", "page": 1},
     {"type": "S", "index": 6, "name": "Period", "options": ["0.2 s", "0.5 s", "1 s", "2 s", "5 s", "10 s", "30 s", "60 s"], "default": 3, "page": 1},
-    {"type": "T", "index": 7, "name": "Back", "hotkey": "Menu+Left", "page": 1},
-    {"type": "T", "index": 8, "name": "Forward", "hotkey": "Menu+Right", "page": 1},
-    {"type": "S", "index": 9, "name": "Pause on rewind", "options": ["Off", "On"], "default": 1, "page": 1},
-    {"type": "S", "index": 10, "name": "Timeline always", "options": ["Off", "On"], "default": 0, "page": 1},
-
-    {"type": "S", "index": 0, "name": "PSG Mix", "options": ["AY ABC", "AY ACB", "AY Mono", "YM ABC", "YM ACB", "YM Mono"], "default": 0, "hotkey": "Menu+F7", "page": 2},
-    {"type": "T", "index": 3, "name": "NMI (esxDOS)", "hotkey": "F11", "page": 2}
+    {"type": "S", "index": 10, "name": "Timeline always", "options": ["Off", "On"], "default": 0, "page": 1}
     ]
 }

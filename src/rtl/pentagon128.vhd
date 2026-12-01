@@ -499,7 +499,8 @@ begin
 end process;
 
 -- OSD switches (core.json, the items on pages): 0 PSG Mix, 1 (not used: DivMMC was), 2 Pause, 3 NMI, 4 Reset,
--- 5 Timeshift, 6 Period, 7 Back (Win + Left), 8 Forward (Win + Right), 9 Pause on rewind, 10 Timeline always
+-- 5 Rewind (the automatic snapshots), 6 Period, 7 Back (Win + Left), 8 Forward (Win + Right), 9 (not used: Pause on
+-- rewind was, always on now), 10 Timeline always
 kb_psg_type <= '1' when sw_regs(2 downto 0) >= "011" else '0';
 with sw_regs(2 downto 0) select kb_psg_mix <=
 	"00" when "000" | "011", -- ABC
@@ -512,7 +513,7 @@ ts_on <= sw_regs(5*8) when SIM = 0 else SIM_TS;
 ts_period <= sw_regs(6*8+2 downto 6*8) when SIM = 0 else "000";
 ts_back <= sw_regs(7*8) when SIM = 0 else SIM_BACK;
 ts_fwd <= sw_regs(8*8) when SIM = 0 else SIM_FWD;
-ts_rw_pause <= sw_regs(9*8) when SIM = 0 else SIM_RWP;
+ts_rw_pause <= '1' when SIM = 0 else SIM_RWP;   -- "Pause on rewind" is always on (no OSD item any more)
 gui_osd <= "0000000" & sw_regs(10*8) when SIM = 0 else x"00";
 
 -- DivMMC is always on (simulation: off, no SD card, no esxDOS); OSD switch 1 is not used any more
