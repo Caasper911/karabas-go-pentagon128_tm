@@ -7,8 +7,10 @@
  *             from the newest; 251 columns: older snapshots fall off the left end, the marker stops there (the number
  *             still goes on down)
  *   line 2:   LAST and the time of the newest snapshot
- * Shown while the GUI is active (the machine held after F9 / F10 with "Pause on rewind"), or always with the OSD
- * item "Timeline always" (then without the marker until F9 / F10: the machine runs, the keys are the Spectrum's).
+ * Shown while the GUI is active (the machine held after F9 / F10 with "Pause on rewind"). With the OSD item
+ * "Timeline always" a quiet strip stays on otherwise: no text, no frame, the SDRAM slots (a column per slot, the
+ * used ones and the slot written last), so the writing is seen going round the ring (the machine runs, the keys
+ * are the Spectrum's).
  * Active:
  *   Left / Right: the snapshot before / after (restored at once; held: repeats)   Up / Down: 10 back / forward
  *   Enter: run on from this one now       Esc: back to "now" (the newest) and run on
@@ -218,6 +220,22 @@ static void draw(uint32_t ts0, int border, int marker)
 	char buf[24];
 
 	clear();
+	if (!marker) {
+		/* "Timeline always", the GUI not active: only a quiet strip of the SDRAM slots (column 1 + slot), the
+		   used ones 3 points high, the slot written last a taller bar: the place being written runs round the
+		   ring and over the old snapshots. The colour: the bright twin of the border colour (blue on black). */
+		int quiet = border ? (border | 8) : 1;
+		for (int i = 0; i < count; i++) {
+			int s = ring_add(oldest, i);
+			for (int y = TL_Y - 2; y <= TL_Y; y++)
+				put(1 + s, y, quiet);
+		}
+		if (count)
+			for (int y = TL_Y - 6; y <= TL_Y + 2; y++)
+				put(1 + newest, y, quiet);
+		show();
+		return;
+	}
 	for (int x = 0; x < 256; x++)
 		if (dash(x, 256)) { put(x, 0, fg); put(x, WIN_H - 1, fg); }
 	for (int y = 0; y < WIN_H; y++)

@@ -1,7 +1,7 @@
 /* The panel of gui.c drawn on the PC: the same drawing code, the registers faked. preview.ppm: the window over
    each of the 8 border colours; rows 0..3 a ring of 120 snapshots with the marker at 87, rows 4..5 a full ring
-   (254) with the marker at #2 (the left end: the marker stays there), rows 6..7 "Timeline always" without the
-   marker. Build: make preview (-> ../sim/out/panel_preview.png) */
+   (254) with the marker at #2 (the left end: the marker stays there), rows 6..7 "Timeline always" (the quiet
+   strip of the SDRAM slots, 120 used, slot 129 written last). Build: make preview (-> ../sim/out/panel_preview.png) */
 #include <stdio.h>
 #include <stdint.h>
 static uint32_t fake[64], fake_fb[2048];
@@ -12,8 +12,9 @@ static uint32_t fake[64], fake_fb[2048];
 #undef main
 
 #define PH (WIN_H + 8)
-int main(void)
+int main(int argc, char **argv)
 {
+	int all_always = argc > 1;   /* preview.exe always: every row in the "Timeline always" mode */
 	static unsigned char img[8 * PH][256 * 3];
 	static const unsigned char pal[16][3] = {
 		{0,0,0},{0,0,205},{205,0,0},{205,0,205},{0,205,0},{0,205,205},{205,205,0},{205,205,205},
@@ -27,7 +28,10 @@ int main(void)
 		fake[0x18 / 4] = b;
 		uint32_t ts0;
 		int marker = 1;
-		if (b < 4)
+		if (all_always) {
+			ts0 = (uint32_t)(129) << 24 | (uint32_t)(129) << 16 | 10u << 8;
+			marker = 0;
+		} else if (b < 4)
 			ts0 = (uint32_t)(10 + 86) << 24 | (uint32_t)(10 + 119) << 16 | 10u << 8;   /* oldest 10, newest 129, #87 */
 		else if (b < 6)
 			ts0 = (uint32_t)(11) << 24 | (uint32_t)(9) << 16 | 10u << 8;              /* full ring, #2 */
