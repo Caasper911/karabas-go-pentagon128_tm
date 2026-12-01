@@ -54,7 +54,8 @@ make minig                            # одна плата (go / mini / minig)
 make minig-report                     # LUT, слайсы, BRAM, тайминг
 ```
 
-Нужны ISE 14.7 и `../karabas-go-tools` рядом (make_core.py). Подробности: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
+Нужны ISE 14.7, [karabas-go-tools](https://github.com/andykarpov/karabas-go-tools) рядом с этой папкой
+(make_core.py) и xPack riscv-none-elf-gcc для программы GUI (`src/fw`). Подробности: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md),
 план и состояние: [docs/PLAN.md](docs/PLAN.md).
 
 ## Проверка (моделирование ISim)
@@ -66,3 +67,9 @@ src/sim/run_ts.sh 4 1                     # самопроверка (Forward в
 src/sim/run_ts.sh 10 0 1                  # GUI с его программой: картинка панели в src/sim/out/ts.png
 make -C src/fw preview                    # панель на ПК поверх 8 цветов бордюра: src/sim/out/panel_preview.png
 ```
+
+## Лицензия
+
+Смешанная, см. [LICENSE](LICENSE): ROM-образы (Spectrum 128, esxDOS) и шрифт — их правообладателей, T80 и ym2149 —
+BSD-лицензии их авторов, VexRiscv — MIT, karabas-go-modules — условия своего репозитория, остальное (включая собранные
+битстримы и `p128tm.kg`, кроме ROM) — MIT.

@@ -1,13 +1,13 @@
 #!/bin/bash
-# Parallel MAP / PAR of Mini G with several cost tables (from core-quake src/tools/par_multi.sh), each in its own
-# copy on D: (the XST netlist .ngc of src/pentagon128 is reused). The first run that meets the timing and has its
-# .bin wins: the others are stopped, its results are copied back into src/pentagon128 (then `make minig-core`
-# makes the .kg). A run is stopped when its log is silent for SILENT seconds or after LIMIT seconds. At most 2 runs
-# at a time: three MAPs at once crashed near full slices.
-#   usage: [LIMIT=2100] [SILENT=900] tools/par_multi.sh 4 5        (run in src/pentagon128 after `make minig-xst`)
-R=/c/hobby/karabas-go-core-zx3d
-BD=minig
-B=/d/.claude/karabas-go-core-zx3d/par
+# Parallel MAP / PAR of one board with several cost tables (from core-quake src/tools/par_multi.sh), each in its own
+# copy on D: (the XST netlist .ngc of src is reused). The first run that meets the timing and has its .bin wins: the
+# others are stopped, its results are copied back into src (then `make <board>-core` makes the .kg). A run is
+# stopped when its log is silent for SILENT seconds or after LIMIT seconds. At most 2 runs at a time: three MAPs at
+# once crashed near full slices.
+#   usage: [BD=minig] [LIMIT=2100] [SILENT=900] tools/par_multi.sh 4 5   (in src after `make <board>-xst`)
+R=$(cd "$(dirname "$0")/../.." && pwd)
+BD=${BD:-minig}
+B=${PAR_DIR:-/d/.claude/$(basename "$R")/par/$BD}
 LIMIT=${LIMIT:-2100}
 SILENT=${SILENT:-900}
 declare -A pid start
@@ -22,7 +22,7 @@ kill_run() {   # the Windows process tree of the run t$1 (make -> map / par / bi
 }
 
 met() {        # the run t$1 has its whole .bin and no timing error
-	local d=$B/t$1/src/pentagon128
+	local d=$B/t$1/src
 	[ -s $d/karabas_$BD.bin ] && grep -q "Bitstream generation is complete" $d/karabas_$BD.bgn 2>/dev/null &&
 		grep -q "Timing Score: 0 " $d/karabas_$BD.par 2>/dev/null
 }
@@ -30,14 +30,13 @@ met() {        # the run t$1 has its whole .bin and no timing error
 for t in "$@"; do
 	d=$B/t$t
 	rm -rf $d
-	mkdir -p $d/src/pentagon128 $d/src/module-zx3d
+	mkdir -p $d/src
 	cp -rp $R/modules $d/
-	cp -rp $R/src/module-zx3d/rtl $d/src/module-zx3d/
-	cd $R/src/pentagon128
-	cp -p Makefile karabas_$BD.prj karabas_$BD.xst karabas_$BD.ut karabas_$BD.ucf karabas_$BD.ngc core.json $d/src/pentagon128/
-	cp -rp rtl tools $d/src/pentagon128/
-	touch $d/src/pentagon128/karabas_$BD.ngc
-	( cd $d/src/pentagon128 && make $BD-impl MAP_T_$BD=$t > ../../build.log 2>&1; echo "DONE $?" >> ../../build.log ) &
+	cd $R/src
+	cp -p Makefile karabas_$BD.prj karabas_$BD.xst karabas_$BD.ut karabas_$BD.ucf karabas_$BD.ngc core.json $d/src/
+	cp -rp rtl tools $d/src/
+	touch $d/src/karabas_$BD.ngc
+	( cd $d/src && make $BD-impl MAP_T_$BD=$t > ../build.log 2>&1; echo "DONE $?" >> ../build.log ) &
 	pid[$t]=$!
 	start[$t]=$(date +%s)
 done
@@ -67,14 +66,14 @@ wmic process where "commandline like '%karabas_$BD%' and (name='par.exe' or name
 	grep -oE '[0-9]+' | while read w; do taskkill //F //T //PID $w > /dev/null 2>&1 && echo "swept a leftover ISE process $w"; done
 
 for t in "$@"; do
-	d=$B/t$t/src/pentagon128
+	d=$B/t$t/src
 	echo "== t$t: $(grep -m1 -E 'All constraints were met|constraints? not met' $d/karabas_$BD.par 2>/dev/null) $(grep -m1 'Timing Score' $d/karabas_$BD.par 2>/dev/null)"
 done
 if [ -n "$win" ]; then
-	d=$B/t$win/src/pentagon128
+	d=$B/t$win/src
 	cp -p $d/karabas_$BD.bin $d/karabas_$BD.bit $d/karabas_$BD.ncd $d/karabas_$BD.par $d/karabas_$BD.twr \
-		$d/karabas_${BD}_map.mrp $d/karabas_$BD.bgn $R/src/pentagon128/
-	echo "WIN t$win (copied into src/pentagon128: make $BD-core makes the .kg)"
+		$d/karabas_${BD}_map.mrp $d/karabas_$BD.bgn $R/src/
+	echo "WIN t$win (copied into src: make $BD-core makes the .kg)"
 else
 	echo "no run met the timing"
 fi
