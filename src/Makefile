@@ -15,6 +15,7 @@ BOARDS = go mini minig
 SHELL = /bin/bash
 .SHELLFLAGS = -e -o pipefail -c
 .NOTPARALLEL:
+.DEFAULT_GOAL := all
 
 ifneq ($(filter MINGW% MSYS% CYGWIN%,$(shell uname -s)),)
 # Windows: ISE nt64, the 32-bit bitgen (nt64 fails on Windows 10); msys make passes no TEMP / TMP /
